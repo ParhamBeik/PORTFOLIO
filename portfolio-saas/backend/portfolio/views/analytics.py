@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal
 import numpy as np
 import pandas as pd
+from django.core.cache import cache
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -525,7 +526,8 @@ class MyOptimalView(APIView):
 
     @concurrency_cap
     def get(self, request):
-        from django.utils import timezone
+        from django.core.cache import cache
+from django.utils import timezone
 
         account = _scope(request)
         requested_basis = request.query_params.get("basis") or "real_toman"
