@@ -217,6 +217,7 @@ services:
     command: ["redis-server", "--save", "60", "1", "--loglevel", "warning", "--maxmemory", "400mb", "--maxmemory-policy", "allkeys-lru"]
     volumes:
       - redisdata:/data   # --save 60 1 writes an RDB snapshot; persist it outside the container layer
+    cpu_shares: 2048
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -235,6 +236,7 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "60", "1", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--loglevel", "warning"]
     volumes:
       - brokerdata:/data
+    cpu_shares: 2048
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -358,8 +360,9 @@ services:
       broker:
         condition: service_healthy
     environment: *backend-env
-    command: celery -A config worker -l info --concurrency=2 -Q live -n live@%h
+    command: celery -A config worker -l info --concurrency=2 -Q live -n live@%h --max-tasks-per-child=100
     ulimits: *no-core
+    cpu_shares: 256
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d live@$$HOSTNAME"]
       interval: 60s
@@ -369,7 +372,6 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "1"
           memory: 1g
 
   celery_worker_archive:
@@ -390,9 +392,9 @@ services:
       minio:
         condition: service_healthy
     environment: *backend-env
-    command: celery -A config worker -l info --concurrency=2 -Q archive -n archive@%h --max-memory-per-child=600000
+    command: celery -A config worker -l info --concurrency=2 -Q archive -n archive@%h --max-memory-per-child=600000 --max-tasks-per-child=100
     ulimits: *no-core
-    cpu_shares: 256        # background backfill yields to the API and live lane
+    cpu_shares: 128        # background backfill yields to the API and live lane
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d archive@$$HOSTNAME"]
       interval: 60s
@@ -402,7 +404,6 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "1"
           memory: 1280m
 
   # Codal document download and parsing. Split off the archive worker, which used
@@ -433,9 +434,9 @@ services:
       minio:
         condition: service_healthy
     environment: *backend-env
-    command: celery -A config worker -l info --concurrency=4 -Q codal -n codal@%h --max-memory-per-child=600000
+    command: celery -A config worker -l info --concurrency=4 -Q codal -n codal@%h --max-memory-per-child=600000 --max-tasks-per-child=100
     ulimits: *no-core
-    cpu_shares: 256
+    cpu_shares: 128
     healthcheck:
       test: ["CMD-SHELL", "celery -A config inspect ping -d codal@$$HOSTNAME"]
       interval: 60s
@@ -445,7 +446,6 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "1.5"
           memory: 1536m
 
   celery_beat:
