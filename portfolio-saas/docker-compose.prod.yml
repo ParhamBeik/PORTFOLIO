@@ -153,9 +153,9 @@ services:
       - -c
       - statement_timeout=900000
       - -c
-      - shared_buffers=1024MB
+      - shared_buffers=1536MB
       - -c
-      - effective_cache_size=2560MB
+      - effective_cache_size=3072MB
       - -c
       # 32 MB, not 16: 219 GB of temp files in 13.8k spills (avg ~16 MB each)
       # showed typical sorts/hashes running just over the old limit.
