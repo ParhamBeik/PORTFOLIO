@@ -1918,7 +1918,7 @@ def warm_hot_caches():
 
     universe = get_candidate_universe()
     if universe:
-        daily_returns_matrix(history_days=365, universe=universe)
+        daily_returns_matrix(history_days=365)
     return {"universe_size": len(universe)}
 
 
