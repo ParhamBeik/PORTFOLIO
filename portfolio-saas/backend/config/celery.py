@@ -159,14 +159,14 @@ app.conf.beat_schedule = {
     },
     "nightly-asset-metrics": {
         "task": "marketdata.tasks.nightly_asset_metrics",
-        "schedule": crontab(hour=1, minute=0),
+        "schedule": crontab(hour="*/4", minute=10),
     },
     # Reads the same returns panel as nightly-asset-metrics, so it runs after it:
     # the panel is cached, and the two should describe the same series rather
     # than straddle a mid-run warehouse write.
     "nightly-asset-signals": {
         "task": "marketdata.tasks.nightly_asset_signals",
-        "schedule": crontab(hour=1, minute=20),
+        "schedule": crontab(hour="*/4", minute=25),
     },
     # Non-urgent alerts, once a day, before the 08:30 session opens.
     "alert-digest-daily": {
@@ -223,17 +223,17 @@ app.conf.beat_schedule = {
     # (top performers by class) is fresh when this reads the same warehouse data.
     "best-overall-snapshots-nightly": {
         "task": "portfolio.tasks.run_best_overall_snapshots",
-        "schedule": crontab(hour=2, minute=30),
+        "schedule": crontab(hour="*/4", minute=40),
     },
     # "Optimal version of my portfolio" precompute sweep: refreshes stale
     # snapshots for active accounts.
     "nightly-my-optimal-sweep": {
         "task": "portfolio.tasks.sweep_my_optimal_snapshots",
-        "schedule": crontab(hour=2, minute=45),
+        "schedule": crontab(hour="*/4", minute=50),
     },
     "warm-hot-caches-every-9-minutes": {
         "task": "marketdata.tasks.warm_hot_caches",
-        "schedule": 540.0,
+        "schedule": 300.0,
     },
 }
 
@@ -258,11 +258,11 @@ if settings.CODAL_ENABLED:
     # it is bounded by the codal queue depth, not by the clock.
     app.conf.beat_schedule["queue-codal-extractions"] = {
         "task": "marketdata.tasks.queue_codal_extractions",
-        "schedule": 300.0,
+        "schedule": 60.0,
     }
     app.conf.beat_schedule["codal-history-backfill-every-15-minutes"] = {
         "task": "marketdata.tasks.codal_history_backfill_tick",
-        "schedule": 900.0,
+        "schedule": 300.0,
     }
 
 
