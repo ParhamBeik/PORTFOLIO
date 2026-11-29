@@ -67,6 +67,7 @@ app.conf.update(
         # these while disabled anyway -- both dispatch paths and the task bodies
         # check the flag.
         "marketdata.tasks.extract_codal_report": {"queue": "codal"},
+        "marketdata.tasks.codal_history_backfill_tick": {"queue": "codal"},
         "marketdata.tasks.queue_codal_extractions": {"queue": "live"},
         "marketdata.tasks.codal_discovery_tick": {"queue": "live"},
         "marketdata.tasks.*": {"queue": "archive"},
@@ -230,6 +231,10 @@ app.conf.beat_schedule = {
         "task": "portfolio.tasks.sweep_my_optimal_snapshots",
         "schedule": crontab(hour=2, minute=45),
     },
+    "warm-hot-caches-every-9-minutes": {
+        "task": "marketdata.tasks.warm_hot_caches",
+        "schedule": 540.0,
+    },
 }
 
 # Do not poll an unverified account endpoint or create no-op workflow rows.
@@ -254,6 +259,10 @@ if settings.CODAL_ENABLED:
     app.conf.beat_schedule["queue-codal-extractions"] = {
         "task": "marketdata.tasks.queue_codal_extractions",
         "schedule": 300.0,
+    }
+    app.conf.beat_schedule["codal-history-backfill-every-15-minutes"] = {
+        "task": "marketdata.tasks.codal_history_backfill_tick",
+        "schedule": 900.0,
     }
 
 

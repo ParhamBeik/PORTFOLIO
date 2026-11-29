@@ -966,16 +966,39 @@ def refresh_my_optimal_snapshot(account_id: int, basis: str = "real_toman", forc
 
 
 @shared_task(ignore_result=True)
+def refresh_my_optimal_user_all(user_id: int, basis: str = "real_toman"):
+    """Pre-warm the All-Portfolios (account=None) MyOptimal cache for a user."""
+    from django.contrib.auth import get_user_model
+    from portfolio.views.analytics import _compute_my_optimal_payload, _my_optimal_fingerprint
+
+    user = get_user_model().objects.filter(id=user_id).first()
+    if not user:
+        return
+    fp = _my_optimal_fingerprint(user, None)
+    cache_key = f"my_optimal:{user.id}:all:{basis}:nall:vany:{fp}"
+    if cache.get(cache_key) is not None:
+        return
+    payload = _compute_my_optimal_payload(user, None, basis)
+    if payload and isinstance(payload, dict) and any(w.get("status") == "ok" for w in payload.get("windows", [])):
+        cache.set(cache_key, payload, 3600)
+
+
+@shared_task(ignore_result=True)
 def sweep_my_optimal_snapshots():
     """Nightly sweep refreshing stale MyOptimal snapshots for all active accounts."""
     accounts = (
         Account.objects.filter(holdings__isnull=False)
         .distinct()
-        .values_list("id", flat=True)
+        .values_list("id", "user_id")
     )
-    for account_id in accounts:
+    user_ids = set()
+    for account_id, user_id in accounts:
+        user_ids.add(user_id)
         for basis in ("real_toman", "nominal_toman"):
             refresh_my_optimal_snapshot.delay(account_id=account_id, basis=basis)
+    for user_id in sorted(user_ids):
+        for basis in ("real_toman", "nominal_toman"):
+            refresh_my_optimal_user_all.delay(user_id=user_id, basis=basis)
 
 
 def debounce_my_optimal_refresh(account_id: int):

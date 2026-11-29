@@ -1908,3 +1908,35 @@ def nightly_asset_signals(window_days=365):
         },
     )
     return {"written": written, "skipped": skipped, "stances": stances}
+
+
+@shared_task(ignore_result=True)
+def warm_hot_caches():
+    """Pre-warm heavy universe & returns caches before user tab clicks."""
+    from marketdata.universe import get_candidate_universe
+    from portfolio.services.returns import daily_returns_matrix
+
+    universe = get_candidate_universe()
+    if universe:
+        daily_returns_matrix(history_days=365, universe=universe)
+    return {"universe_size": len(universe)}
+
+
+@shared_task(ignore_result=True)
+def codal_history_backfill_tick():
+    """Run one bounded batch of historical Codal announcement discovery."""
+    from django.core.management import call_command
+
+    try:
+        call_command(
+            "backfill_codal_history",
+            start_year=1398,
+            end_year=1404,
+            max_requests=50,
+            max_pages=5,
+            execute=True,
+        )
+    except Exception as exc:  # noqa: BLE001 — advisory lock or quota stop is non-fatal
+        logger.info("codal_history_backfill_tick skipped: %s", exc)
+        return {"status": "skipped", "detail": str(exc)[:200]}
+    return {"status": "ok"}
