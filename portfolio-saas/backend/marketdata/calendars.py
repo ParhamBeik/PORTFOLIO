@@ -220,6 +220,10 @@ def session_calendar(market: str, *, start: str, end: str) -> list[str]:
         field = "date"
     else:
         raise ValueError(f"unknown market calendar: {market!r}")
+    cache_key = f"marketdata:session-cal:v1:{market}:{start}:{end}"
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return list(cached)
     # `date_time` carries both "1405-05-09" and "1405-05-09 00:00:00"; the upper
     # bound is extended to end-of-day for the same reason candle_close_qs does
     # it, and the day is taken from the first 10 chars so the two spellings of
@@ -229,7 +233,9 @@ def session_calendar(market: str, *, start: str, end: str) -> list[str]:
         .values_list(field, flat=True)
         .distinct()
     )
-    return sorted({str(day)[:10] for day in days})
+    result = sorted({str(day)[:10] for day in days})
+    cache.set(cache_key, result, timeout=60 * 60)
+    return result
 
 
 def sessions_between(
