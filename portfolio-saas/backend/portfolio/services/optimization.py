@@ -1380,7 +1380,7 @@ def optimize(
 
     # Match the returns panel exactly; otherwise the two cache layers could
     # disagree about which write makes this solve stale.
-    version = _price_version_fingerprint(_returns_asset_keys(universe, held_keys))
+    version = _price_version_fingerprint(_returns_asset_keys(universe, held_keys), include_price=False)
     user_id = user.id if user is not None else 0
     portfolio_hash = _constraints_hash({
         "weights": current_weights,

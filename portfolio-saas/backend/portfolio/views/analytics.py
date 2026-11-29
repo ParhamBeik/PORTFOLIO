@@ -468,7 +468,7 @@ def _my_optimal_fingerprint(user, account=None) -> str:
         )
     )
     return (
-        f"{_price_version_fingerprint(holding_q.values_list('asset__key', flat=True))}"
+        f"{_price_version_fingerprint(holding_q.values_list('asset__key', flat=True), include_price=False)}"
         f":{max_ledger_id}:{max_holding_id}:{hidden_fp}"
     )
 
