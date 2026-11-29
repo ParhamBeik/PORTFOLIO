@@ -46,7 +46,7 @@ x-backend-env: &backend-env
   # Codal list off) or `brsapi` (shadow mode / rollback).
   CODAL_DISCOVERY_SOURCE: ${CODAL_DISCOVERY_SOURCE:-codal}
   # Older crawled codal.ir letters that become filings, documents kept (annual_statements|all|none).
-  CODAL_HISTORY_DOCUMENTS: ${CODAL_HISTORY_DOCUMENTS:-annual_statements}
+  CODAL_HISTORY_DOCUMENTS: ${CODAL_HISTORY_DOCUMENTS:-all}
   # Empty = default (0.25, or 0.50 once codal.ir writes the filing list).
   MARKETDATA_TICK_QUOTA_SHARE: ${MARKETDATA_TICK_QUOTA_SHARE:-}
   GAPGPT_CONFIG_FILE: /run/secrets/gapgpt.env
@@ -97,7 +97,6 @@ x-backend-env: &backend-env
   # Pinning the kernel skips the broken auto-detection. Haswell is safe (the
   # vCPU has avx2/fma/bmi2) and faster than the Core2 scipy otherwise picks.
   OPENBLAS_CORETYPE: ${OPENBLAS_CORETYPE:-Haswell}
-  CODAL_HISTORY_DOCUMENTS: ${CODAL_HISTORY_DOCUMENTS:-all}
   CODAL_EXTRACT_BATCH_SIZE: ${CODAL_EXTRACT_BATCH_SIZE:-1000}
   CODAL_SEARCH_START_PER_HOUR: ${CODAL_SEARCH_START_PER_HOUR:-36}
   CODAL_SEARCH_MAX_PER_HOUR: ${CODAL_SEARCH_MAX_PER_HOUR:-72}
