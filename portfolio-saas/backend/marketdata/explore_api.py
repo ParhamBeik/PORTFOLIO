@@ -210,9 +210,10 @@ def _latest_statement_reports(symbol, start, end):
     return latest
 
 
-def _income_statements(symbol, start, end):
+def _income_statements(symbol, start, end, *, latest=None):
     """One issuer filing per period and scope; a newer unverified filing wins."""
-    latest = _latest_statement_reports(symbol, start, end)
+    if latest is None:
+        latest = _latest_statement_reports(symbol, start, end)
 
     candidates = defaultdict(lambda: defaultdict(list))
     for fact in CodalCandidateFact.objects.filter(
@@ -295,9 +296,10 @@ def _income_statements(symbol, start, end):
     }
 
 
-def _balance_sheets(symbol, start, end):
+def _balance_sheets(symbol, start, end, *, latest=None):
     """Point-in-time balance readings; later unverified corrections withhold."""
-    latest = _latest_statement_reports(symbol, start, end)
+    if latest is None:
+        latest = _latest_statement_reports(symbol, start, end)
     candidates = defaultdict(lambda: defaultdict(list))
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
@@ -531,8 +533,10 @@ class StockDossierView(APIView):
                 }
                 for row in disclosures
             ],
-            "financial_metrics": _income_statements(symbol, start, end_jalali),
-            "balance_sheet": _balance_sheets(symbol, start, end_jalali),
+            "financial_metrics": _income_statements(
+                symbol, start, end_jalali, latest=(latest_reports := _latest_statement_reports(symbol, start, end_jalali)),
+            ),
+            "balance_sheet": _balance_sheets(symbol, start, end_jalali, latest=latest_reports),
             "monthly_sales": _monthly_sales(symbol, start, end_jalali),
         })
 

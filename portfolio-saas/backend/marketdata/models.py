@@ -728,6 +728,10 @@ class CodalAnnouncement(models.Model):
         ]
         indexes = [
             models.Index(fields=["symbol", "tier"], name="codal_symbol_tier_idx"),
+            models.Index(
+                fields=["symbol", "date_publish", "time_publish"],
+                name="codal_ann_sym_pub_idx",
+            ),
         ]
 
 
@@ -968,6 +972,9 @@ class CodalExtraction(models.Model):
                 name="uniq_codal_extraction_bytes_parser",
             )
         ]
+        indexes = [
+            models.Index(fields=["parser_version"], name="codal_ext_parser_ver_idx"),
+        ]
 
 
 class CodalCandidateFact(models.Model):
@@ -991,6 +998,14 @@ class CodalCandidateFact(models.Model):
         max_length=24, choices=CodalVerification.choices,
         default=CodalVerification.EXTRACTED,
     )
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["fact_code", "verification_status"],
+                name="codal_cand_code_ver_idx",
+            ),
+        ]
 
 
 class CorporateAction(models.Model):
