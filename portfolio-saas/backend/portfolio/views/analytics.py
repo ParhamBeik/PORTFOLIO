@@ -8,6 +8,7 @@ from datetime import date
 from decimal import Decimal
 import numpy as np
 import pandas as pd
+from django.core.cache import cache
 from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework import status
@@ -207,10 +208,17 @@ class FrontierView(APIView):
         from ..services.returns import get_universe_by_mode
 
         account = _scope(request)
-        weights, total, _valuation = _current_weights_and_total(request.user, account)
         window, error = _int_param(request, "window", 180, clamp=(30, 3650))
         if error:
             return error
+        fp = _my_optimal_fingerprint(request.user, account)
+        cache_key = f"frontier:{request.user.id}:{account.id if account else 'all'}:{window}:{fp}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            resp = Response(cached)
+            resp["X-Cache"] = "HIT"
+            return resp
+        weights, total, _valuation = _current_weights_and_total(request.user, account)
         # Scope to the user's own book. Without a universe this drew the frontier
         # over the entire active catalog while the chart caption promised "the
         # assets you already hold" -- the line and the Max-Sharpe marker described
@@ -278,13 +286,17 @@ class FrontierView(APIView):
                         for r, v in zip(means, stds)
                         if v > 0
                     ]
-        return Response({
+        payload = {
             "frontier": frontier["frontier"],
             "max_sharpe": frontier["max_sharpe"],
             "min_volatility": frontier["min_volatility"],
             "current": current_point,
             "cloud": cloud,
-        })
+        }
+        cache.set(cache_key, payload, 1800)
+        resp = Response(payload)
+        resp["X-Cache"] = "MISS"
+        return resp
 
 
 def _lifetime_days(user, account=None) -> int:
@@ -514,8 +526,6 @@ class MyOptimalView(APIView):
 
     @concurrency_cap
     def get(self, request):
-        from django.utils import timezone
-
         account = _scope(request)
         requested_basis = request.query_params.get("basis") or "real_toman"
         try:
