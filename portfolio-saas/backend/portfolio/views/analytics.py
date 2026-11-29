@@ -526,9 +526,6 @@ class MyOptimalView(APIView):
 
     @concurrency_cap
     def get(self, request):
-        from django.core.cache import cache
-from django.utils import timezone
-
         account = _scope(request)
         requested_basis = request.query_params.get("basis") or "real_toman"
         try:
