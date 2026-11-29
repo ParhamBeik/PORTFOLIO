@@ -97,6 +97,10 @@ x-backend-env: &backend-env
   # Pinning the kernel skips the broken auto-detection. Haswell is safe (the
   # vCPU has avx2/fma/bmi2) and faster than the Core2 scipy otherwise picks.
   OPENBLAS_CORETYPE: ${OPENBLAS_CORETYPE:-Haswell}
+  CODAL_HISTORY_DOCUMENTS: ${CODAL_HISTORY_DOCUMENTS:-all}
+  CODAL_EXTRACT_BATCH_SIZE: ${CODAL_EXTRACT_BATCH_SIZE:-1000}
+  CODAL_SEARCH_START_PER_HOUR: ${CODAL_SEARCH_START_PER_HOUR:-36}
+  CODAL_SEARCH_MAX_PER_HOUR: ${CODAL_SEARCH_MAX_PER_HOUR:-72}
 
 x-logging: &logging
   driver: json-file
@@ -392,7 +396,7 @@ services:
       minio:
         condition: service_healthy
     environment: *backend-env
-    command: celery -A config worker -l info --concurrency=2 -Q archive -n archive@%h --max-memory-per-child=600000 --max-tasks-per-child=100
+    command: celery -A config worker -l info --concurrency=4 -Q archive -n archive@%h --max-memory-per-child=600000 --max-tasks-per-child=100
     ulimits: *no-core
     cpu_shares: 128        # background backfill yields to the API and live lane
     healthcheck:
@@ -404,7 +408,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1280m
+          memory: 1536m
 
   # Codal document download and parsing. Split off the archive worker, which used
   # to serve `-Q archive,codal`: document work is not quota-bound and should run
@@ -434,7 +438,7 @@ services:
       minio:
         condition: service_healthy
     environment: *backend-env
-    command: celery -A config worker -l info --concurrency=4 -Q codal -n codal@%h --max-memory-per-child=600000 --max-tasks-per-child=100
+    command: celery -A config worker -l info --concurrency=6 -Q codal -n codal@%h --max-memory-per-child=600000 --max-tasks-per-child=100
     ulimits: *no-core
     cpu_shares: 128
     healthcheck:
