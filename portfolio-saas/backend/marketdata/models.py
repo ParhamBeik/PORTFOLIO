@@ -1418,3 +1418,42 @@ class MarketDailyBar(models.Model):
                 name="uniq_market_daily_bar",
             )
         ]
+
+
+class StrategyBacktestSnapshot(models.Model):
+    """Latest walk-forward strategy backtest metrics per symbol, strategy, and window."""
+
+    symbol = models.CharField(max_length=64, db_index=True)
+    asset_class = models.CharField(max_length=32, blank=True, default="")
+    strategy_name = models.CharField(max_length=48, db_index=True)
+    window_days = models.PositiveSmallIntegerField()
+    params = models.JSONField(default=dict)
+    strategy_return = models.FloatField()
+    buy_and_hold_return = models.FloatField()
+    excess_return = models.FloatField()
+    sharpe_ratio = models.FloatField()
+    max_drawdown = models.FloatField()
+    win_rate = models.FloatField()
+    trades = models.PositiveIntegerField(default=0)
+    share_of_days_invested = models.FloatField(default=0.0)
+    observations = models.PositiveIntegerField(default=0)
+    computed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-sharpe_ratio", "symbol"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["symbol", "strategy_name", "window_days"],
+                name="uniq_strategy_backtest_snap",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["strategy_name", "window_days", "-sharpe_ratio"],
+                name="backtest_strat_win_sharpe_idx",
+            ),
+            models.Index(
+                fields=["symbol", "window_days"],
+                name="backtest_sym_win_idx",
+            ),
+        ]

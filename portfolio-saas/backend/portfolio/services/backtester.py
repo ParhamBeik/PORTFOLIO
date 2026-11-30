@@ -1,0 +1,229 @@
+"""Continuous walk-forward strategy backtester over daily return series.
+
+Reuses `portfolio.services.signals` and `daily_returns_matrix` so unit guards
+and gap handling match the rest of the platform. Every position is strictly
+shifted by 1 bar (`shift(1)`) to prevent lookahead bias.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+
+from portfolio.services import signals
+
+TRAIN_BARS = 120
+TEST_BARS = 30
+TRADING_DAYS_YEAR = 252.0
+
+
+def _ma_signal(prices: pd.Series, params: dict) -> pd.Series:
+    fast_ma = signals.moving_average(prices, params["fast"])
+    slow_ma = signals.moving_average(prices, params["slow"])
+    return (fast_ma > slow_ma).astype(float).shift(1).fillna(0.0)
+
+
+def _rsi_signal(prices: pd.Series, params: dict) -> pd.Series:
+    r = signals.rsi(prices, window=params["window"])
+    # Enter when oversold, exit when overbought; carry state forward.
+    sig = pd.Series(np.nan, index=prices.index, dtype=float)
+    sig[r < params["oversold"]] = 1.0
+    sig[r > params["overbought"]] = 0.0
+    return sig.ffill().fillna(0.0).shift(1).fillna(0.0)
+
+
+def _macd_signal(prices: pd.Series, params: dict) -> pd.Series:
+    m = signals.macd(prices, fast=params["fast"], slow=params["slow"], signal=params["signal"])
+    return (m["histogram"] > 0.0).astype(float).shift(1).fillna(0.0)
+
+
+def _dual_trend_rsi_signal(prices: pd.Series, params: dict) -> pd.Series:
+    trend = prices > signals.moving_average(prices, 50)
+    r = signals.rsi(prices, window=14)
+    pos = (trend & (r >= params["oversold"])).astype(float)
+    return pos.shift(1).fillna(0.0)
+
+
+STRATEGIES: dict[str, tuple[callable, list[dict]]] = {
+    "ma_crossover_wf": (
+        _ma_signal,
+        [
+            {"fast": 10, "slow": 30},
+            {"fast": 20, "slow": 50},
+            {"fast": 20, "slow": 100},
+            {"fast": 50, "slow": 200},
+        ],
+    ),
+    "rsi_mean_reversion_wf": (
+        _rsi_signal,
+        [
+            {"window": 7, "oversold": 25, "overbought": 75},
+            {"window": 14, "oversold": 30, "overbought": 70},
+            {"window": 14, "oversold": 35, "overbought": 65},
+        ],
+    ),
+    "macd_momentum_wf": (
+        _macd_signal,
+        [
+            {"fast": 8, "slow": 17, "signal": 9},
+            {"fast": 12, "slow": 26, "signal": 9},
+            {"fast": 16, "slow": 35, "signal": 9},
+        ],
+    ),
+    "dual_trend_rsi_wf": (
+        _dual_trend_rsi_signal,
+        [
+            {"oversold": 35},
+            {"oversold": 45},
+            {"oversold": 55},
+        ],
+    ),
+}
+
+
+def _sharpe(daily_rets: pd.Series, periods_per_year: float) -> float:
+    if daily_rets.empty:
+        return 0.0
+    std = float(daily_rets.std(ddof=0))
+    if std <= 1e-12 or math.isnan(std):
+        return 0.0
+    return float((daily_rets.mean() / std) * math.sqrt(periods_per_year))
+
+
+def _walk_forward(
+    prices: pd.Series,
+    returns: pd.Series,
+    signal_fn,
+    grid: list[dict],
+    periods_per_year: float,
+) -> tuple[pd.Series, dict] | None:
+    """Walk forward with rolling 120-bar train / 30-bar OOS folds."""
+    n = len(prices)
+    if n < TRAIN_BARS + TEST_BARS:
+        return None
+
+    # Precompute shifted positions for each grid candidate once over full series.
+    # Because every signal_fn uses causal indicators + `.shift(1)`, slicing
+    # `[start:end]` on the precomputed position series is strictly causal.
+    cand_pos = [signal_fn(prices, p) for p in grid]
+    oos_positions = pd.Series(0.0, index=prices.index)
+    last_params = grid[0]
+
+    idx = TRAIN_BARS
+    while idx < n:
+        train_start = max(0, idx - TRAIN_BARS)
+        test_end = min(n, idx + TEST_BARS)
+        best_score = -float("inf")
+        best_i = 0
+        tr_ret = returns.iloc[train_start:idx]
+        for i, pos in enumerate(cand_pos):
+            score = _sharpe(tr_ret * pos.iloc[train_start:idx], periods_per_year)
+            if score > best_score:
+                best_score = score
+                best_i = i
+        oos_positions.iloc[idx:test_end] = cand_pos[best_i].iloc[idx:test_end]
+        last_params = grid[best_i]
+        idx = test_end
+
+    return oos_positions.iloc[TRAIN_BARS:], last_params
+
+
+def evaluate_series(
+    returns: pd.Series,
+    periods_per_year: float = TRADING_DAYS_YEAR,
+) -> list[dict]:
+    """Evaluate all walk-forward strategies on one daily return series."""
+    clean_ret = returns.dropna()
+    if len(clean_ret) < TRAIN_BARS + TEST_BARS:
+        return []
+    prices = signals.price_index_from_returns(clean_ret)
+    oos_ret = clean_ret.iloc[TRAIN_BARS:]
+    hold = float((1.0 + oos_ret).prod() - 1.0)
+
+    results = []
+    for name, (fn, grid) in STRATEGIES.items():
+        wf = _walk_forward(prices, clean_ret, fn, grid, periods_per_year)
+        if wf is None:
+            continue
+        pos, last_params = wf
+        strat_ret = oos_ret * pos
+        growth = float((1.0 + strat_ret).prod() - 1.0)
+        wealth = (1.0 + strat_ret).cumprod()
+        drawdown = float((wealth / wealth.cummax() - 1.0).min())
+        active = strat_ret[pos > 0.0]
+        win_rate = float((active > 0.0).mean()) if not active.empty else 0.0
+        trades = int((pos.diff().abs() > 0.0).sum())
+
+        results.append({
+            "strategy_name": name,
+            "params": last_params,
+            "strategy_return": round(growth, 6),
+            "buy_and_hold_return": round(hold, 6),
+            "excess_return": round(growth - hold, 6),
+            "sharpe_ratio": round(_sharpe(strat_ret, periods_per_year), 4),
+            "max_drawdown": round(drawdown, 6),
+            "win_rate": round(win_rate, 4),
+            "trades": trades,
+            "share_of_days_invested": round(float(pos.mean()), 4),
+            "observations": int(len(oos_ret)),
+        })
+    return results
+
+
+def run_backtest_batch(symbols: list[str], window_days: int) -> int:
+    """Compute and upsert walk-forward backtests for a batch of symbols."""
+    from marketdata.models import StrategyBacktestSnapshot
+    from portfolio.services.returns import daily_returns_matrix
+
+    if not symbols:
+        return 0
+    df, _ = daily_returns_matrix(history_days=window_days)
+    if df.empty:
+        return 0
+    periods_per_year = float(df.attrs.get("periods_per_year") or TRADING_DAYS_YEAR)
+
+    rows = []
+    for sym in symbols:
+        if sym not in df.columns:
+            continue
+        for res in evaluate_series(df[sym], periods_per_year=periods_per_year):
+            rows.append(
+                StrategyBacktestSnapshot(
+                    symbol=sym,
+                    strategy_name=res["strategy_name"],
+                    window_days=window_days,
+                    params=res["params"],
+                    strategy_return=res["strategy_return"],
+                    buy_and_hold_return=res["buy_and_hold_return"],
+                    excess_return=res["excess_return"],
+                    sharpe_ratio=res["sharpe_ratio"],
+                    max_drawdown=res["max_drawdown"],
+                    win_rate=res["win_rate"],
+                    trades=res["trades"],
+                    share_of_days_invested=res["share_of_days_invested"],
+                    observations=res["observations"],
+                )
+            )
+    if not rows:
+        return 0
+
+    StrategyBacktestSnapshot.objects.bulk_create(
+        rows,
+        update_conflicts=True,
+        unique_fields=["symbol", "strategy_name", "window_days"],
+        update_fields=[
+            "params",
+            "strategy_return",
+            "buy_and_hold_return",
+            "excess_return",
+            "sharpe_ratio",
+            "max_drawdown",
+            "win_rate",
+            "trades",
+            "share_of_days_invested",
+            "observations",
+            "computed_at",
+        ],
+    )
+    return len(rows)

@@ -1940,3 +1940,95 @@ def codal_history_backfill_tick():
         logger.info("codal_history_backfill_tick skipped: %s", exc)
         return {"status": "skipped", "detail": str(exc)[:200]}
     return {"status": "ok"}
+
+
+@shared_task(ignore_result=True)
+def run_backtest_chunk(symbols: list[str], window_days: int) -> dict:
+    """Run walk-forward strategy backtests for one bounded chunk of symbols."""
+    from portfolio.services.backtester import run_backtest_batch
+
+    written = run_backtest_batch(symbols, int(window_days))
+    return {"symbols": len(symbols), "window_days": window_days, "written": written}
+
+
+@shared_task(ignore_result=True)
+def backtest_universe_sweep() -> dict:
+    """Dispatch bounded walk-forward backtest chunks onto the archive queue."""
+    from django.core.cache import cache
+    from portfolio.services.returns import daily_returns_matrix
+
+    limit, depth = _queue_slots("archive", 12)
+    if not limit:
+        return {"dispatched": 0, "reason": "archive_queue_full", "depth": depth}
+
+    df, _ = daily_returns_matrix(history_days=365)
+    symbols = list(df.columns) if not df.empty else []
+    if not symbols:
+        return {"dispatched": 0, "reason": "empty_universe"}
+
+    windows = (180, 365, 730)
+    chunk_size = 40
+    pairs = [
+        (symbols[i:i + chunk_size], win)
+        for win in windows
+        for i in range(0, len(symbols), chunk_size)
+    ]
+    if not pairs:
+        return {"dispatched": 0, "reason": "no_pairs"}
+
+    cursor = int(cache.get("backtest_sweep:cursor") or 0) % len(pairs)
+    dispatched = 0
+    for offset in range(min(limit, len(pairs))):
+        chunk_syms, win = pairs[(cursor + offset) % len(pairs)]
+        run_backtest_chunk.delay(chunk_syms, win)
+        dispatched += 1
+    cache.set("backtest_sweep:cursor", (cursor + dispatched) % len(pairs), timeout=86400)
+    return {"dispatched": dispatched, "total_chunks": len(pairs), "universe": len(symbols)}
+
+
+@shared_task(ignore_result=True)
+def reparse_codal_artifacts_tick() -> int:
+    """Re-parse archived Codal filings in MinIO without touching codal.ir."""
+    if not settings.CODAL_ENABLED:
+        return 0
+
+    limit, depth = _queue_slots("codal", settings.CODAL_EXTRACT_BATCH_SIZE)
+    if not limit:
+        return 0
+
+    try:
+        pending_ids = _pending_codal_ids() if depth else set()
+    except (ValueError, KeyError, TypeError, UnicodeError):
+        logger.exception("Could not decode pending Codal tasks; skipping reparse sweep.")
+        return 0
+
+    ids = _stale_parser_codal_ids(limit, exclude=pending_ids, archived_only=True)
+    if len(ids) < limit:
+        cutoff = timezone.now() - timedelta(hours=24)
+        extra_ids = list(
+            CodalAnnouncement.objects.filter(
+                report__status__in=(
+                    CodalReport.Status.NEEDS_REVIEW,
+                    CodalReport.Status.UNSUPPORTED,
+                ),
+                report__updated_at__lt=cutoff,
+                report__artifacts__fetch_status=CodalArtifact.FetchStatus.STORED,
+            )
+            .exclude(
+                report__artifacts__fetch_status__in=(
+                    CodalArtifact.FetchStatus.PENDING,
+                    CodalArtifact.FetchStatus.FAILED,
+                    CodalArtifact.FetchStatus.BLOCKED_NETWORK,
+                    CodalArtifact.FetchStatus.BLOCKED_STORAGE,
+                )
+            )
+            .exclude(pk__in=set(ids) | pending_ids)
+            .order_by("report__updated_at")
+            .distinct()
+            .values_list("id", flat=True)[: limit - len(ids)]
+        )
+        ids += extra_ids
+
+    if not ids:
+        return 0
+    return _dispatch_codal_ids(ids, slots=limit)
