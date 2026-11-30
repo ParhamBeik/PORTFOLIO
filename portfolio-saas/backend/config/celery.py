@@ -266,10 +266,6 @@ if settings.CODAL_ENABLED:
         "task": "marketdata.tasks.queue_codal_extractions",
         "schedule": 60.0,
     }
-    app.conf.beat_schedule["codal-history-backfill-every-15-minutes"] = {
-        "task": "marketdata.tasks.codal_history_backfill_tick",
-        "schedule": 300.0,
-    }
     app.conf.beat_schedule["reparse-codal-artifacts-every-2-minutes"] = {
         "task": "marketdata.tasks.reparse_codal_artifacts_tick",
         "schedule": 120.0,
