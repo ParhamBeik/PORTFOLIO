@@ -69,6 +69,8 @@ app.conf.update(
         "marketdata.tasks.extract_codal_report": {"queue": "codal"},
         "marketdata.tasks.codal_history_backfill_tick": {"queue": "codal"},
         "marketdata.tasks.queue_codal_extractions": {"queue": "live"},
+        "marketdata.tasks.reparse_codal_artifacts_tick": {"queue": "live"},
+        "marketdata.tasks.backtest_universe_sweep": {"queue": "live"},
         "marketdata.tasks.codal_discovery_tick": {"queue": "live"},
         "marketdata.tasks.*": {"queue": "archive"},
         "portfolio.tasks.*": {"queue": "live"},
@@ -235,6 +237,10 @@ app.conf.beat_schedule = {
         "task": "marketdata.tasks.warm_hot_caches",
         "schedule": 300.0,
     },
+    "backtest-universe-sweep-every-10-minutes": {
+        "task": "marketdata.tasks.backtest_universe_sweep",
+        "schedule": 600.0,
+    },
 }
 
 # Do not poll an unverified account endpoint or create no-op workflow rows.
@@ -263,6 +269,10 @@ if settings.CODAL_ENABLED:
     app.conf.beat_schedule["codal-history-backfill-every-15-minutes"] = {
         "task": "marketdata.tasks.codal_history_backfill_tick",
         "schedule": 300.0,
+    }
+    app.conf.beat_schedule["reparse-codal-artifacts-every-2-minutes"] = {
+        "task": "marketdata.tasks.reparse_codal_artifacts_tick",
+        "schedule": 120.0,
     }
 
 

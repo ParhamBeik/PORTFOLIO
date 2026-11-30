@@ -1,0 +1,80 @@
+"""Tests for the continuous walk-forward strategy backtester and Codal re-parser."""
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from marketdata.models import StrategyBacktestSnapshot
+from marketdata.tasks import reparse_codal_artifacts_tick
+from portfolio.services import backtester
+
+
+def _synthetic_returns(n: int = 240, seed: int = 7) -> pd.Series:
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2025-01-01", periods=n, freq="D", tz="UTC")
+    vals = 0.0005 + 0.015 * rng.standard_normal(n)
+    return pd.Series(vals, index=idx)
+
+
+def test_evaluate_series_returns_all_four_strategies():
+    rets = _synthetic_returns(240)
+    out = backtester.evaluate_series(rets)
+    names = [r["strategy_name"] for r in out]
+    assert names == [
+        "ma_crossover_wf",
+        "rsi_mean_reversion_wf",
+        "macd_momentum_wf",
+        "dual_trend_rsi_wf",
+    ]
+    for row in out:
+        assert row["observations"] == 240 - backtester.TRAIN_BARS
+        assert 0.0 <= row["share_of_days_invested"] <= 1.0
+        assert 0.0 <= row["win_rate"] <= 1.0
+        assert row["max_drawdown"] <= 0.0
+
+
+def test_evaluate_series_short_history_returns_empty():
+    rets = _synthetic_returns(100)
+    assert backtester.evaluate_series(rets) == []
+
+
+def test_signals_have_no_lookahead():
+    rets = _synthetic_returns(240)
+    prices = backtester.signals.price_index_from_returns(rets)
+    shocked = prices.copy()
+    shocked.iloc[-1] = shocked.iloc[-1] * 10.0
+
+    for _name, (fn, grid) in backtester.STRATEGIES.items():
+        p0 = fn(prices, grid[0])
+        p1 = fn(shocked, grid[0])
+        pd.testing.assert_series_equal(p0.iloc[:-1], p1.iloc[:-1])
+
+
+@pytest.mark.django_db
+def test_run_backtest_batch_upserts_idempotently():
+    rets_a = _synthetic_returns(220, seed=1)
+    rets_b = _synthetic_returns(220, seed=2)
+    df = pd.DataFrame({"AAA": rets_a, "BBB": rets_b})
+    df.attrs["periods_per_year"] = 252.0
+
+    with patch("portfolio.services.returns.daily_returns_matrix", return_value=(df, [])):
+        n1 = backtester.run_backtest_batch(["AAA", "BBB"], 365)
+        n2 = backtester.run_backtest_batch(["AAA", "BBB"], 365)
+
+    assert n1 == 8
+    assert n2 == 8
+    assert StrategyBacktestSnapshot.objects.count() == 8
+
+
+def test_reparse_codal_artifacts_tick_skips_when_disabled(settings):
+    settings.CODAL_ENABLED = False
+    assert reparse_codal_artifacts_tick() == 0
+
+
+def test_reparse_codal_artifacts_tick_skips_when_queue_full(settings):
+    settings.CODAL_ENABLED = True
+    with patch("marketdata.tasks._queue_slots", return_value=(0, 1000)):
+        assert reparse_codal_artifacts_tick() == 0
