@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from marketdata.models import StrategyBacktestSnapshot
-from marketdata.tasks import reparse_codal_artifacts_tick
+from marketdata.tasks import codal_history_backfill_tick, reparse_codal_artifacts_tick
 from portfolio.services import backtester
 
 
@@ -78,3 +78,10 @@ def test_reparse_codal_artifacts_tick_skips_when_queue_full(settings):
     settings.CODAL_ENABLED = True
     with patch("marketdata.tasks._queue_slots", return_value=(0, 1000)):
         assert reparse_codal_artifacts_tick() == 0
+
+
+def test_codal_history_backfill_tick_is_disabled():
+    assert codal_history_backfill_tick() == {
+        "status": "disabled",
+        "reason": "brsapi_codal_deprecated_403",
+    }

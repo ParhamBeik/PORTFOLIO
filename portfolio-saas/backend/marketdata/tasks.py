@@ -1924,22 +1924,8 @@ def warm_hot_caches():
 
 @shared_task(ignore_result=True)
 def codal_history_backfill_tick():
-    """Run one bounded batch of historical Codal announcement discovery."""
-    from django.core.management import call_command
-
-    try:
-        call_command(
-            "backfill_codal_history",
-            start_year=1398,
-            end_year=1404,
-            max_requests=50,
-            max_pages=5,
-            execute=True,
-        )
-    except Exception as exc:  # noqa: BLE001 — advisory lock or quota stop is non-fatal
-        logger.info("codal_history_backfill_tick skipped: %s", exc)
-        return {"status": "skipped", "detail": str(exc)[:200]}
-    return {"status": "ok"}
+    """Disabled: BrsApi Codal/Announcement.php (B_Codal) is deprecated (HTTP 403)."""
+    return {"status": "disabled", "reason": "brsapi_codal_deprecated_403"}
 
 
 @shared_task(ignore_result=True)
