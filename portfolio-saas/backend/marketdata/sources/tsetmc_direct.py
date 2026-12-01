@@ -51,8 +51,11 @@ ENDPOINTS = {
     "closing_price_info": "/api/ClosingPrice/GetClosingPriceInfo/{ins_code}",
     "daily_history": "/api/ClosingPrice/GetClosingPriceDailyList/{ins_code}/0",
     "best_limits": "/api/BestLimits/{ins_code}",
-    "trade_last": "/api/Trade/GetTradeLast/{ins_code}/false",
+    "trade_last": "/api/Trade/GetTrade/{ins_code}",
     "market_watch": "/api/ClosingPrice/GetMarketWatch",
+    "client_type": "/api/ClientType/GetClientType/{ins_code}/1/0",
+    "shareholders": "/api/Shareholder/GetInstrumentShareHolderLast/{ins_code}",
+    "share_change": "/api/Instrument/GetInstrumentShareChange/{ins_code}",
 }
 
 
@@ -83,20 +86,20 @@ def fetch_endpoint(name, ins_code=""):
 def fetch_daily_history(ins_code):
     """Full unadjusted daily history for one instrument.
 
-    Expected shape `{"closingPriceDailyList": [...]}` with per-row `dEven`
-    (Gregorian yyyymmdd as an int), `pClosing`, `pDrCotVal`, `priceMin`,
-    `priceMax`, `priceYesterday`, `zTotTran`, `qTotTran5J`, `qTotCap`.
-
-    Prices are RIAL, matching what the warehouse already stores for TSE rows --
-    so no conversion happens here, consistent with the rule that the warehouse
-    is a verbatim copy of the origin and `holding_value_to_toman` is the single
-    place the division occurs.
+    Live TSETMC returns `{"closingPriceDaily": [...]}` (or `closingPriceDailyList`
+    on older mirrors) with per-row `dEven` (Gregorian yyyymmdd as an int),
+    `pClosing`, `pDrCotVal`, `priceMin`, `priceMax`, `priceYesterday`,
+    `zTotTran`, `qTotTran5J`, `qTotCap`.
     """
     payload = fetch_endpoint("daily_history", ins_code)
-    rows = payload.get("closingPriceDailyList") if isinstance(payload, dict) else None
+    rows = None
+    if isinstance(payload, dict):
+        rows = payload.get("closingPriceDaily")
+        if rows is None:
+            rows = payload.get("closingPriceDailyList")
     if not isinstance(rows, list):
         raise SourceResponseError(
-            f"TSETMC daily history for {ins_code} had no closingPriceDailyList.",
+            f"TSETMC daily history for {ins_code} had no closingPriceDaily.",
             origin=ORIGIN,
         )
     return rows
@@ -121,13 +124,50 @@ def fetch_best_limits(ins_code):
 def fetch_intraday_trades(ins_code):
     """Tick-by-tick trades for the current session.
 
-    Expected `{"tradeTop": [{"nTran", "hEven", "qTitTran", "pTran"}, ...]}`,
-    where `hEven` is HHMMSS as an int.
+    Live TSETMC returns `{"trade": [...]}` (or `tradeTop` on legacy mirrors).
     """
     payload = fetch_endpoint("trade_last", ins_code)
-    rows = payload.get("tradeTop") if isinstance(payload, dict) else None
+    rows = None
+    if isinstance(payload, dict):
+        rows = payload.get("trade")
+        if rows is None:
+            rows = payload.get("tradeTop")
     if not isinstance(rows, list):
         raise SourceResponseError(
-            f"TSETMC trades for {ins_code} had no tradeTop.", origin=ORIGIN
+            f"TSETMC trades for {ins_code} had no trade list.", origin=ORIGIN
+        )
+    return rows
+
+
+def fetch_client_type(ins_code):
+    """Real/legal (retail vs institutional) buy/sell flows for one instrument."""
+    payload = fetch_endpoint("client_type", ins_code)
+    rows = payload.get("clientType") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise SourceResponseError(
+            f"TSETMC client type for {ins_code} had no clientType.", origin=ORIGIN
+        )
+    return rows
+
+
+def fetch_shareholders(ins_code):
+    """Major institutional/individual shareholders for one instrument."""
+    payload = fetch_endpoint("shareholders", ins_code)
+    rows = payload.get("shareHolder") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise SourceResponseError(
+            f"TSETMC shareholders for {ins_code} had no shareHolder.", origin=ORIGIN
+        )
+    return rows
+
+
+def fetch_share_changes(ins_code):
+    """Historical capital increases / share-count changes for price adjustment."""
+    payload = fetch_endpoint("share_change", ins_code)
+    rows = payload.get("instrumentShareChange") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise SourceResponseError(
+            f"TSETMC share change for {ins_code} had no instrumentShareChange.",
+            origin=ORIGIN,
         )
     return rows
