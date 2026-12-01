@@ -841,6 +841,16 @@ class CodalReport(models.Model):
 
     class Meta:
         ordering = ["-announcement__date_publish", "-announcement__time_publish"]
+        indexes = [
+            models.Index(
+                fields=["status", "parser_version"],
+                name="codal_rep_status_pver_idx",
+            ),
+            models.Index(
+                fields=["status", "verification_status"],
+                name="codal_rep_status_ver_idx",
+            ),
+        ]
 
 
 class CodalArtifact(models.Model):
@@ -1437,6 +1447,7 @@ class StrategyBacktestSnapshot(models.Model):
     trades = models.PositiveIntegerField(default=0)
     share_of_days_invested = models.FloatField(default=0.0)
     observations = models.PositiveIntegerField(default=0)
+    passes_integrity = models.BooleanField(default=False, db_index=True)
     computed_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -1451,6 +1462,10 @@ class StrategyBacktestSnapshot(models.Model):
             models.Index(
                 fields=["strategy_name", "window_days", "-sharpe_ratio"],
                 name="backtest_strat_win_sharpe_idx",
+            ),
+            models.Index(
+                fields=["passes_integrity", "strategy_name", "window_days", "-sharpe_ratio"],
+                name="backtest_int_strat_win_idx",
             ),
             models.Index(
                 fields=["symbol", "window_days"],

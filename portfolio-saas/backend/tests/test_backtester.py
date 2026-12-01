@@ -85,3 +85,45 @@ def test_codal_history_backfill_tick_is_disabled():
         "status": "disabled",
         "reason": "brsapi_codal_deprecated_403",
     }
+
+
+@pytest.mark.django_db
+def test_run_backtest_batch_loads_candle_returns_and_tags_integrity():
+    import datetime as dt
+    from decimal import Decimal
+    from marketdata import jalali
+    from marketdata.models import MarketCandle, SymbolIntegrity
+
+    SymbolIntegrity.objects.create(symbol="FSL", passes_gate=True, reason="ok")
+    SymbolIntegrity.objects.create(symbol="FAIL", passes_gate=False, reason="thin")
+
+    start = dt.date.today() - dt.timedelta(days=180)
+    rng = np.random.default_rng(11)
+    candles = []
+    for sym in ("FSL", "FAIL"):
+        price = 1000.0
+        for i in range(170):
+            day = start + dt.timedelta(days=i)
+            price *= 1.0 + (0.001 + 0.01 * float(rng.standard_normal()))
+            candles.append(
+                MarketCandle(
+                    symbol=sym,
+                    timeframe=MarketCandle.ADJUSTED,
+                    date_time=jalali.from_gregorian(day),
+                    open_price=Decimal(str(round(price, 2))),
+                    high_price=Decimal(str(round(price, 2))),
+                    low_price=Decimal(str(round(price, 2))),
+                    close_price=Decimal(str(round(price, 2))),
+                    volume=100,
+                )
+            )
+    MarketCandle.objects.bulk_create(candles)
+
+    written = backtester.run_backtest_batch(["FSL", "FAIL"], 730)
+    assert written == 8
+    fsl_rows = StrategyBacktestSnapshot.objects.filter(symbol="FSL")
+    fail_rows = StrategyBacktestSnapshot.objects.filter(symbol="FAIL")
+    assert fsl_rows.count() == 4
+    assert fail_rows.count() == 4
+    assert all(r.passes_integrity is True for r in fsl_rows)
+    assert all(r.passes_integrity is False for r in fail_rows)

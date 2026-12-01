@@ -171,23 +171,82 @@ def evaluate_series(
     return results
 
 
+def _load_candle_returns(symbols: list[str], window_days: int) -> dict[str, pd.Series]:
+    """Load daily simple returns directly from adjusted MarketCandle rows.
+
+    Bypasses the strict `SymbolIntegrity` gate so research backtests cover all
+    TSE symbols with >= TRAIN_BARS + TEST_BARS observations.
+    """
+    import datetime as dt
+
+    from marketdata import jalali
+    from marketdata.calendars import candle_close_qs
+
+    if not symbols:
+        return {}
+    since_jalali = jalali.from_gregorian(
+        dt.date.today() - dt.timedelta(days=int(window_days) + 45)
+    )
+    qs = candle_close_qs(symbols, since=since_jalali).order_by("symbol", "date_time", "-id")
+    per_symbol: dict[str, dict[dt.date, float]] = {}
+    for sym, date_time, close_price in qs.values_list("symbol", "date_time", "close_price"):
+        day_str = str(date_time).split(" ")[0]
+        greg = jalali.to_gregorian(day_str)
+        if greg is None or close_price is None or float(close_price) <= 0.0:
+            continue
+        sym_map = per_symbol.setdefault(sym, {})
+        # Ordered by -id, so first seen for a given date is deterministic latest.
+        if greg not in sym_map:
+            sym_map[greg] = float(close_price)
+
+    out: dict[str, pd.Series] = {}
+    min_obs = TRAIN_BARS + TEST_BARS
+    for sym, date_map in per_symbol.items():
+        if len(date_map) < min_obs + 1:
+            continue
+        dates = sorted(date_map.keys())
+        closes = pd.Series(
+            [date_map[d] for d in dates],
+            index=pd.to_datetime(dates, utc=True),
+            dtype=float,
+        )
+        rets = closes.pct_change().dropna()
+        if len(rets) >= min_obs:
+            out[sym] = rets
+    return out
+
+
 def run_backtest_batch(symbols: list[str], window_days: int) -> int:
     """Compute and upsert walk-forward backtests for a batch of symbols."""
-    from marketdata.models import StrategyBacktestSnapshot
+    from marketdata.models import StrategyBacktestSnapshot, SymbolIntegrity
     from portfolio.services.returns import daily_returns_matrix
 
     if not symbols:
         return 0
-    df, _ = daily_returns_matrix(history_days=window_days)
-    if df.empty:
-        return 0
-    periods_per_year = float(df.attrs.get("periods_per_year") or TRADING_DAYS_YEAR)
+
+    passing_set = set(
+        SymbolIntegrity.objects.filter(symbol__in=symbols, passes_gate=True).values_list(
+            "symbol", flat=True
+        )
+    )
+    candle_series = _load_candle_returns(symbols, window_days)
+    missing = [s for s in symbols if s not in candle_series]
+
+    df = pd.DataFrame()
+    periods_per_year = TRADING_DAYS_YEAR
+    if missing:
+        df, _ = daily_returns_matrix(history_days=window_days)
+        if not df.empty:
+            periods_per_year = float(df.attrs.get("periods_per_year") or TRADING_DAYS_YEAR)
 
     rows = []
     for sym in symbols:
-        if sym not in df.columns:
-            continue
-        for res in evaluate_series(df[sym], periods_per_year=periods_per_year):
+        series = candle_series.get(sym)
+        if series is None:
+            if df.empty or sym not in df.columns:
+                continue
+            series = df[sym]
+        for res in evaluate_series(series, periods_per_year=periods_per_year):
             rows.append(
                 StrategyBacktestSnapshot(
                     symbol=sym,
@@ -203,6 +262,7 @@ def run_backtest_batch(symbols: list[str], window_days: int) -> int:
                     trades=res["trades"],
                     share_of_days_invested=res["share_of_days_invested"],
                     observations=res["observations"],
+                    passes_integrity=sym in passing_set,
                 )
             )
     if not rows:
@@ -223,6 +283,7 @@ def run_backtest_batch(symbols: list[str], window_days: int) -> int:
             "trades",
             "share_of_days_invested",
             "observations",
+            "passes_integrity",
             "computed_at",
         ],
     )
