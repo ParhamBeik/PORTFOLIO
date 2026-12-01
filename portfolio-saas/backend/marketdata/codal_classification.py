@@ -187,12 +187,12 @@ _TITLE_CATEGORY = (
     (("افزایش سرمایه", "ثبت سرمایه"), _CodalAnnouncement.Category.CAPITAL_INCREASE),
     (("مجمع", "تقسیم سود"), _CodalAnnouncement.Category.ASSEMBLY_DECISION),
     (("حاکمیت شرکتی", "کمیته", "کنترل داخلی"), _CodalAnnouncement.Category.GOVERNANCE),
-    (("فعالیت هیئت مدیره", "گزارش هیئت"), _CodalAnnouncement.Category.BOARD_REPORT),
-    (("پرتفوی", "سرمایه گذاری"), _CodalAnnouncement.Category.PORTFOLIO),
+    (("فعالیت هیئت مدیره", "گزارش هیئت", "پیش بینی درآمد"), _CodalAnnouncement.Category.BOARD_REPORT),
+    (("پرتفوی", "سرمایه گذاری", "نرخ بازدهی", "خالص ارزش"), _CodalAnnouncement.Category.PORTFOLIO),
     (("تولید و فروش", "فعالیت ماهانه"), _CodalAnnouncement.Category.PRODUCTION_SALES),
     (("صورت مالی", "صورتهای مالی", "صورت های مالی", "صورت سود", "ترازنامه", "جریان وجوه"), _CodalAnnouncement.Category.STATEMENTS),
     (("شرکت فرعی", "زیرمجموعه"), _CodalAnnouncement.Category.SUBSIDIARIES),
-    (("افشای اطلاعات", "شفاف سازی", "شفاف‌سازی"), _CodalAnnouncement.Category.GENERAL),
+    (("افشای اطلاعات", "شفاف سازی", "شفاف‌سازی", "آگهی دعوت", "دعوت از سهامداران", "کنفرانس", "تغییر نشانی", "اساسنامه"), _CodalAnnouncement.Category.GENERAL),
 )
 
 

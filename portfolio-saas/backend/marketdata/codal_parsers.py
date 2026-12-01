@@ -21,7 +21,18 @@ PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "0123
 # Each category owns a stable fact namespace. Unknown columns remain in the raw
 # table even when they cannot safely become canonical facts.
 CATEGORY_FIELDS = {
-    1: {"مبلغ": "disclosure.amount", "نرخ": "disclosure.rate", "تاریخ": "disclosure.date"},
+    1: {
+        "مبلغ": "disclosure.amount",
+        "ارزش": "disclosure.amount",
+        "قرارداد": "disclosure.contract",
+        "مزایده": "disclosure.auction",
+        "پروژه": "disclosure.project",
+        "تغییر نرخ": "disclosure.rate_change",
+        "نرخ": "disclosure.rate",
+        "تاریخ": "disclosure.date",
+        "سرمایه": "disclosure.capital",
+        "سود": "disclosure.profit",
+    },
     2: {"دارایی": "financial.assets", "بدهی": "financial.liabilities", "درآمد": "financial.revenue", "سود": "financial.profit", "وجه نقد": "financial.cash_flow"},
     # Monthly activity reports (گزارش فعالیت ماهانه) are the largest uniform
     # family in the corpus -- 17,038 documents (see the coverage census), every
@@ -40,9 +51,30 @@ CATEGORY_FIELDS = {
     },
     4: {"پیش بینی": "board.forecast", "ریسک": "board.risk", "عملکرد": "board.kpi"},
     5: {"اظهارنظر": "auditor.opinion", "بند": "auditor.qualification", "تاکید": "auditor.emphasis"},
-    6: {"حاضرین": "assembly.quorum", "سود نقدی": "assembly.dividend", "تصویب": "assembly.approval"},
+    6: {
+        "حاضرین": "assembly.quorum",
+        "سود نقدی": "assembly.dividend",
+        "سود تقسیمی": "assembly.dividend",
+        "سود خالص": "assembly.net_profit",
+        "سرمایه": "assembly.capital",
+        "درصد": "assembly.percentage",
+        "پاداش": "assembly.bonus",
+        "حق حضور": "assembly.attendance_fee",
+        "تصویب": "assembly.approval",
+    },
     7: {"سرمایه فعلی": "capital.current", "سرمایه جدید": "capital.new", "درصد افزایش": "capital.percentage", "آورده": "capital.funding_source"},
-    8: {"تعداد سهام": "portfolio.shares", "بهای تمام شده": "portfolio.cost", "ارزش بازار": "portfolio.market_value", "سود": "portfolio.gain_loss"},
+    8: {
+        "تعداد سهام": "portfolio.shares",
+        "بهای تمام شده": "portfolio.cost",
+        "ارزش بازار": "portfolio.market_value",
+        "ارزش کل": "portfolio.total_value",
+        "خالص ارزش": "portfolio.nav",
+        "NAV": "portfolio.nav",
+        "نرخ بازدهی": "portfolio.return_rate",
+        "جمع": "portfolio.total",
+        "مانده": "portfolio.balance",
+        "سود": "portfolio.gain_loss",
+    },
     9: {"کمیته": "governance.committee", "عضو": "governance.member", "سمت": "governance.role", "استقلال": "governance.independence"},
     10: {"دارایی": "subsidiary.assets", "بدهی": "subsidiary.liabilities", "درآمد": "subsidiary.revenue", "سود": "subsidiary.profit"},
     11: {"حجم عرضه": "prospectus.offer_volume", "قیمت عرضه": "prospectus.offer_price", "مصرف وجوه": "prospectus.use_of_proceeds", "تعهد": "prospectus.commitment"},
@@ -473,9 +505,32 @@ def extract_typed_facts(parsed, category, period_end=""):
                     "quality": "extracted",
                     "source_coordinates": {"table_index": table_index, "row": row_index + table.get("header_depth", 1) + 1, "column": col_index + 1},
                 })
-    if not facts and not parsed.tables:
-        # No tables at all -- a PDF document. One fact per line at most, under
-        # the same longest-match rule the table path uses.
+        if not facts and len(headers) >= 2 and category != 3:
+            for row_index, row in enumerate(table["rows"]):
+                if len(row) < 2:
+                    continue
+                label = _clean(row[0])
+                fact_code = _match_fact_code(label, fields)
+                if not fact_code:
+                    continue
+                value = next((_clean(c) for c in row[1:] if _clean(c)), "")
+                if not value:
+                    continue
+                number = parse_number(value)
+                facts.append({
+                    "fact_code": fact_code,
+                    "raw_value": value,
+                    "numeric_value": number,
+                    "text_value": "" if number is not None else value,
+                    "period_end": period_end,
+                    "dimensions": {"label": label[:80]},
+                    "confidence": parsed.confidence,
+                    "quality": "extracted",
+                    "source_coordinates": {"table_index": table_index, "row": row_index + table.get("header_depth", 1) + 1, "column": 2},
+                })
+    if not facts:
+        # Text fallback when tables lacked matching column/row headers (e.g.
+        # PDFs or HTML notices whose tables hold only metadata).
         for line_index, line in enumerate(parsed.text.splitlines()):
             fact_code = _match_fact_code(line, fields)
             if not fact_code:
