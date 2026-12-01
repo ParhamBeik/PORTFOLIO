@@ -376,16 +376,10 @@ def _balance_sheets(symbol, start, end, *, latest=None):
 
 class StockSearchView(APIView):
     def get(self, request):
-        from django.core.cache import cache
-
         typed = request.query_params.get("q", "")
         query = search_text(typed)
         if len(query) > 100:
             raise ValidationError({"q": "Search must be 100 characters or fewer."})
-        if not query:
-            cached = cache.get("explore:search:default")
-            if cached is not None:
-                return Response(cached)
         rows = MarketInstrument.objects.filter(
             source=MarketInstrument.Source.TSETMC,
             category=MarketInstrument.Category.STOCK,
@@ -404,21 +398,16 @@ class StockSearchView(APIView):
                 default=Value(3), output_field=IntegerField(),
             ))
             order = ["rank", "symbol"]
-        payload = [
+        return Response([
             {"symbol": row.symbol, "name": row.name, "isin": row.isin}
             for row in rows.order_by(*order)[:30]
-        ]
-        if not query:
-            cache.set("explore:search:default", payload, timeout=300)
-        return Response(payload)
+        ])
 
 
 class StockDossierView(APIView):
     WINDOWS = {90, 365, 1825, 3650}
 
     def get(self, request, symbol):
-        from django.core.cache import cache
-
         instrument = _instrument(symbol)
         if instrument is None:
             raise NotFound("No eligible TSE stock with this symbol was found.")
@@ -428,11 +417,6 @@ class StockDossierView(APIView):
             raise ValidationError({"days": "Choose 90, 365, 1825, or 3650 days."}) from exc
         if days not in self.WINDOWS:
             raise ValidationError({"days": "Choose 90, 365, 1825, or 3650 days."})
-
-        cache_key = f"explore:dossier:{symbol}:{days}:{int(promoting())}"
-        cached = cache.get(cache_key)
-        if cached is not None:
-            return Response(cached)
 
         end = jalali.tehran_day()
         start = jalali.from_gregorian(end - timedelta(days=days))
@@ -493,7 +477,7 @@ class StockDossierView(APIView):
         disclosures = CodalAnnouncement.objects.filter(symbol=symbol).order_by(
             "-date_publish", "-time_publish"
         )[:8]
-        payload = {
+        return Response({
             "company": {
                 "symbol": instrument.symbol,
                 "name": metadata.l30 if metadata else instrument.name,
@@ -554,9 +538,7 @@ class StockDossierView(APIView):
             ),
             "balance_sheet": _balance_sheets(symbol, start, end_jalali, latest=latest_reports),
             "monthly_sales": _monthly_sales(symbol, start, end_jalali),
-        }
-        cache.set(cache_key, payload, timeout=120)
-        return Response(payload)
+        })
 
 
 def _codal_discovery_coverage(symbol):
