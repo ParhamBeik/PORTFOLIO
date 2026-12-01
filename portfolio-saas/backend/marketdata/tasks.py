@@ -1941,14 +1941,30 @@ def run_backtest_chunk(symbols: list[str], window_days: int) -> dict:
 def backtest_universe_sweep() -> dict:
     """Dispatch bounded walk-forward backtest chunks onto the archive queue."""
     from django.core.cache import cache
+    from django.db.models import Count
+    from marketdata.models import MarketCandle
+    from portfolio.services.backtester import TEST_BARS, TRAIN_BARS
     from portfolio.services.returns import daily_returns_matrix
 
     limit, depth = _queue_slots("archive", 12)
     if not limit:
         return {"dispatched": 0, "reason": "archive_queue_full", "depth": depth}
 
+    min_obs = TRAIN_BARS + TEST_BARS
+    tse_symbols = list(
+        MarketCandle.objects.filter(
+            timeframe=MarketCandle.ADJUSTED,
+            close_price__gt=0,
+        )
+        .values("symbol")
+        .annotate(n=Count("id"))
+        .filter(n__gte=min_obs)
+        .order_by("symbol")
+        .values_list("symbol", flat=True)
+    )
     df, _ = daily_returns_matrix(history_days=365)
-    symbols = list(df.columns) if not df.empty else []
+    asset_symbols = list(df.columns) if not df.empty else []
+    symbols = list(dict.fromkeys([*tse_symbols, *asset_symbols]))
     if not symbols:
         return {"dispatched": 0, "reason": "empty_universe"}
 
