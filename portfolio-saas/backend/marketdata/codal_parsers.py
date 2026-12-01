@@ -528,7 +528,7 @@ def extract_typed_facts(parsed, category, period_end=""):
                     "quality": "extracted",
                     "source_coordinates": {"table_index": table_index, "row": row_index + table.get("header_depth", 1) + 1, "column": 2},
                 })
-    if not facts:
+    if not facts and (not parsed.tables or category != 3):
         # Text fallback when tables lacked matching column/row headers (e.g.
         # PDFs or HTML notices whose tables hold only metadata).
         for line_index, line in enumerate(parsed.text.splitlines()):

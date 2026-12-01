@@ -314,7 +314,7 @@ def test_reparse_monthly_sales_uses_archive_and_preserves_prior_run(monkeypatch)
     assert "reconciled_totals=1" in output.getvalue()
     assert report.extractions.count() == 2
     assert old.candidates.get().verification_status == CodalVerification.EXTRACTED
-    certified = report.extractions.get(parser_version="4").candidates.get(
+    certified = report.extractions.get(parser_version=settings.CODAL_PARSER_VERSION).candidates.get(
         verification_status=CodalVerification.RECONCILED,
     )
     assert certified.numeric_value == Decimal("545287525")
