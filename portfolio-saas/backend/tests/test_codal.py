@@ -279,7 +279,7 @@ def test_monthly_total_with_bad_arithmetic_remains_unverified(monkeypatch):
     assert report.extractions.get().candidates.filter(verification_status=CodalVerification.RECONCILED).count() == 0
 
 
-def test_reparse_monthly_sales_uses_archive_and_preserves_prior_run(monkeypatch):
+def test_reparse_monthly_sales_uses_archive_and_preserves_prior_run(monkeypatch, settings):
     from marketdata.management.commands import reparse_monthly_sales
 
     fixture = Path(__file__).parent / "fixtures/codal/monthly_sales_merged_headers.html"
