@@ -21,14 +21,36 @@ on:
   pull_request:
   workflow_dispatch:
 
-# One deploy at a time. Two overlapping runs would race on `git reset --hard`
-# and on the compose rebuild; the newer commit is the one worth shipping.
+# One CI run per PR (cancel stale runs on new push); never cancel main pushes.
 concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: false
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+    steps:
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+      - uses: dorny/paths-filter@v3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            backend:
+              - 'portfolio-saas/backend/**'
+              - 'portfolio-saas/scripts/**'
+              - '.github/**'
+            frontend:
+              - 'portfolio-saas/frontend/**'
+              - '.github/**'
+
   backend:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.backend == 'true'
     runs-on: ubuntu-latest
     services:
       # The image production runs (docker-compose.prod.yml), not plain
@@ -95,7 +117,7 @@ jobs:
       - name: Lint shell scripts
         working-directory: portfolio-saas
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          command -v shellcheck >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck)
           shellcheck --severity=warning scripts/*.sh frontend/scripts/*.sh
       - name: Test deployment guard
         working-directory: portfolio-saas
@@ -103,6 +125,8 @@ jobs:
           bash scripts/test_deploy.sh
 
   frontend:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -147,6 +171,8 @@ jobs:
   # What each check pins, and the bug that shipped before it: the header
   # comment of e2e/layout-sweep.spec.js.
   layout:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
