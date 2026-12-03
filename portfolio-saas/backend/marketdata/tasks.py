@@ -1989,6 +1989,14 @@ def backtest_universe_sweep() -> dict:
 
 
 @shared_task(ignore_result=True)
+def factor_scoring_sweep() -> dict:
+    """Compute cross-sectional factor scores & market betas across all TSE symbols."""
+    from portfolio.services.factor_scoring import run_factor_scoring_sweep
+
+    return run_factor_scoring_sweep(window_days=365)
+
+
+@shared_task(ignore_result=True)
 def reparse_codal_artifacts_tick() -> int:
     """Re-parse archived Codal filings in MinIO without touching codal.ir."""
     if not settings.CODAL_ENABLED:

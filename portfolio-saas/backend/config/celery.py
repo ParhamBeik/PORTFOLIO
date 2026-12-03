@@ -237,9 +237,13 @@ app.conf.beat_schedule = {
         "task": "marketdata.tasks.warm_hot_caches",
         "schedule": 300.0,
     },
-    "backtest-universe-sweep-every-10-minutes": {
+    "backtest-universe-sweep-every-5-minutes": {
         "task": "marketdata.tasks.backtest_universe_sweep",
-        "schedule": 600.0,
+        "schedule": 300.0,
+    },
+    "factor-scoring-sweep-every-20-minutes": {
+        "task": "marketdata.tasks.factor_scoring_sweep",
+        "schedule": 1200.0,
     },
 }
 
