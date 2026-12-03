@@ -184,15 +184,15 @@ _LETTER_CATEGORY = {
 _TITLE_CATEGORY = (
     (("امیدنامه", "پذیره نویسی", "عرضه عمومی"), _CodalAnnouncement.Category.PROSPECTUS),
     (("گزارش حسابرس", "اظهارنظر حسابرس", "حسابرس مستقل"), _CodalAnnouncement.Category.AUDITOR_REPORT),
-    (("افزایش سرمایه", "ثبت سرمایه"), _CodalAnnouncement.Category.CAPITAL_INCREASE),
-    (("مجمع", "تقسیم سود"), _CodalAnnouncement.Category.ASSEMBLY_DECISION),
+    (("افزایش سرمایه", "ثبت سرمایه", "حق تقدم", "مهلت استفاده"), _CodalAnnouncement.Category.CAPITAL_INCREASE),
+    (("مجمع", "تقسیم سود", "زمانبندی پرداخت سود", "پرداخت سود"), _CodalAnnouncement.Category.ASSEMBLY_DECISION),
     (("حاکمیت شرکتی", "کمیته", "کنترل داخلی"), _CodalAnnouncement.Category.GOVERNANCE),
     (("فعالیت هیئت مدیره", "گزارش هیئت", "پیش بینی درآمد"), _CodalAnnouncement.Category.BOARD_REPORT),
-    (("پرتفوی", "سرمایه گذاری", "نرخ بازدهی", "خالص ارزش"), _CodalAnnouncement.Category.PORTFOLIO),
+    (("پرتفوی", "پورتفوی", "سرمایه گذاری", "نرخ بازدهی", "خالص ارزش"), _CodalAnnouncement.Category.PORTFOLIO),
     (("تولید و فروش", "فعالیت ماهانه"), _CodalAnnouncement.Category.PRODUCTION_SALES),
     (("صورت مالی", "صورتهای مالی", "صورت های مالی", "صورت سود", "ترازنامه", "جریان وجوه"), _CodalAnnouncement.Category.STATEMENTS),
     (("شرکت فرعی", "زیرمجموعه"), _CodalAnnouncement.Category.SUBSIDIARIES),
-    (("افشای اطلاعات", "شفاف سازی", "شفاف‌سازی", "آگهی دعوت", "دعوت از سهامداران", "کنفرانس", "تغییر نشانی", "اساسنامه"), _CodalAnnouncement.Category.GENERAL),
+    (("افشای اطلاعات", "شفاف سازی", "شفاف‌سازی", "آگهی دعوت", "دعوت از سهامداران", "کنفرانس", "تغییر نشانی", "اساسنامه", "تعلیق نماد", "توقف نماد", "بازگشایی نماد", "روند پیشرفت"), _CodalAnnouncement.Category.GENERAL),
 )
 
 
