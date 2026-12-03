@@ -1,15 +1,5 @@
 name: Deploy
 
-# Same shape in all four repositories on this VPS:
-#   CI green on a push to main -> images built HERE, on GitHub's machines -> GHCR :<sha>
-#   -> the VPS's own runner checks out <sha>, pulls those images, runs the release script.
-#
-# Images are built on GitHub because the VPS (Iran) cannot reach files.pythonhosted.org,
-# so `pip install` inside an on-box build fails. The deploy runs on a self-hosted runner
-# because GitHub's machines cannot open a connection INTO the VPS; the runner dials out.
-#
-# workflow_run is the only trigger that waits for CI to finish, and GitHub always reads
-# this file from the default branch.
 on:
   workflow_run:
     workflows: [CI]
@@ -18,50 +8,26 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Commit SHA already built (the rollback path)."
+        description: "Commit SHA already on main (or rollback target)."
         required: true
 
 concurrency:
-  # Never cancel a deploy halfway; queue the next one instead.
   group: deploy-production
   cancel-in-progress: false
 
 jobs:
-  build:
-    # A manual dispatch is always allowed: it is the rollback path, and rollback matters most
-    # when CI is red. Otherwise only a green CI on a push to this repository may ship.
+  deploy:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      tag: ${{ steps.tag.outputs.value }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # backend, migrate, beat and the three Celery workers all run this image.
-          - name: backend
-            context: portfolio-saas/backend
-            file: portfolio-saas/backend/Dockerfile
-            build-args: ""
-          - name: frontend
-            context: portfolio-saas/frontend
-            file: portfolio-saas/frontend/Dockerfile.prod
-            # A browser DSN is public by design (it ships inside the JS), so a
-            # repository variable, not a secret. Empty = Sentry stays off.
-            build-args: VITE_SENTRY_DSN=${{ vars.VITE_SENTRY_DSN }}
+    runs-on: [self-hosted, vps]
+    environment: production
+    env:
+      APP: portfolio
+      PUBLIC_URL: https://portfolio.parhambm.ir
     steps:
-      # The commit CI tested, not whatever main points at by now.
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-
       - id: tag
         env:
           REQUESTED_TAG: ${{ inputs.tag }}
@@ -74,104 +40,14 @@ jobs:
             echo "value=$TESTED_SHA" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: docker/setup-buildx-action@v4
-      - uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # A rollback reuses the image already in GHCR; rebuilding old source would not be one.
-      - if: ${{ github.event_name != 'workflow_dispatch' }}
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
-          build-args: ${{ matrix.build-args }}
-          push: true
-          tags: |
-            ghcr.io/parhambeik/portfolio-${{ matrix.name }}:${{ steps.tag.outputs.value }}
-            ghcr.io/parhambeik/portfolio-${{ matrix.name }}:latest
-          cache-from: type=gha,scope=${{ matrix.name }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
-          provenance: false
-
-      # Since 2026-11-25 the VPS reaches ghcr.io but not the CDN that serves its layers
-      # (pkg-containers.githubusercontent.com times out in the TLS handshake from Iran),
-      # while GitHub's artifact storage still answers. So the exact image also travels as a
-      # 1-day artifact. app-release loads it only if its digests equal what ghcr.io serves
-      # for this tag. Runs on a rollback too: it copies the image already in GHCR.
-      - name: Save the image as an archive for the VPS
-        env:
-          REF: ghcr.io/parhambeik/portfolio-${{ matrix.name }}:${{ steps.tag.outputs.value }}
-          ACTOR: ${{ github.actor }}
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NAME: ${{ matrix.name }}
-        run: skopeo copy --quiet --src-creds "$ACTOR:$TOKEN" "docker://$REF" "oci-archive:$RUNNER_TEMP/$NAME.tar:$REF"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: image-${{ matrix.name }}
-          path: ${{ runner.temp }}/${{ matrix.name }}.tar
-          retention-days: 1
-          compression-level: 0   # the layers inside are already gzip-compressed
-          if-no-files-found: error
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment: production
-    env:
-      APP: portfolio
-      TAG: ${{ needs.build.outputs.tag }}
-      PUBLIC_URL: https://portfolio.parhambm.ir
-      VPS_HOST: ${{ secrets.VPS_HOST }}
-      VPS_USER: ${{ secrets.VPS_USER }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.build.outputs.tag }}
-
-      - name: Configure SSH for VPS
-        env:
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
-          cat > ~/.ssh/config <<EOF
-          Host vps-deploy
-            HostName $VPS_HOST
-            User $VPS_USER
-            IdentityFile ~/.ssh/deploy_key
-            ServerAliveInterval 15
-            ServerAliveCountMax 4
-          EOF
-
       - name: Record the version currently serving
         id: record
-        run: echo "previous=$(ssh vps-deploy 'cat /opt/apps/portfolio-repo/.release 2>/dev/null || true')" >> "$GITHUB_OUTPUT"
+        run: echo "previous=$(cat /opt/apps/portfolio-repo/.release 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
 
-      - name: Download the image archives
-        uses: actions/download-artifact@v8
-        with:
-          pattern: image-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/images
-
-      - name: Stream git bundle and images to VPS over SSH
-        run: |
-          git bundle create "$RUNNER_TEMP/${APP}.bundle" HEAD
-          scp -q "$RUNNER_TEMP/${APP}.bundle" "vps-deploy:/tmp/${APP}.bundle"
-          for tar in "$RUNNER_TEMP/images"/*.tar; do
-            [ -f "$tar" ] || continue
-            echo "Streaming $(basename "$tar") to VPS..."
-            ssh vps-deploy "docker load -q" < "$tar"
-          done
-
-      - name: Release and restart containers on VPS
-        run: ssh vps-deploy "/usr/local/sbin/app-release '$APP' '$TAG'"
+      - name: Build locally and restart on VPS
+        env:
+          TAG: ${{ steps.tag.outputs.value }}
+        run: sudo -n /usr/local/sbin/app-release "$APP" "$TAG" "${{ github.actor }}" "local"
 
       - name: Smoke-test through the public edge
         run: |
@@ -185,10 +61,10 @@ jobs:
           echo "::error::$PUBLIC_URL did not answer after deploy"; exit 1
 
       - name: Roll back to the previous release (offline)
-        if: failure() && steps.record.outputs.previous != '' && steps.record.outputs.previous != env.TAG
+        if: failure() && steps.record.outputs.previous != '' && steps.record.outputs.previous != steps.tag.outputs.value
         env:
           PREVIOUS: ${{ steps.record.outputs.previous }}
         run: |
           echo "::warning::deploy failed - redeploying $PREVIOUS"
-          ssh vps-deploy "/usr/local/sbin/app-release '$APP' '$PREVIOUS'"
+          sudo -n /usr/local/sbin/app-release "$APP" "$PREVIOUS" "${{ github.actor }}" "local"
           echo "::notice::rolled back to $PREVIOUS; this run stays red"

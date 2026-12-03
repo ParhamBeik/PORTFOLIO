@@ -14,6 +14,7 @@ RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY requirements.txt /app/
+ARG PIP_INDEX_URL=https://pypi.org/simple
 RUN pip install --no-cache-dir --upgrade "pip>=26.1.2" "setuptools>=83.0.0" \
     && pip install --no-cache-dir -r requirements.txt
 
