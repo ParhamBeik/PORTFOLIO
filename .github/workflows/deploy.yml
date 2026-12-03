@@ -119,20 +119,40 @@ jobs:
 
   deploy:
     needs: build
-    runs-on: [self-hosted, vps]
+    runs-on: ubuntu-latest
     environment: production
     env:
       APP: portfolio
       TAG: ${{ needs.build.outputs.tag }}
       PUBLIC_URL: https://portfolio.parhambm.ir
-      GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
     steps:
-      # Recorded before anything changes: after the fact it would be the broken version.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build.outputs.tag }}
+
+      - name: Configure SSH for VPS
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          cat > ~/.ssh/config <<EOF
+          Host vps-deploy
+            HostName $VPS_HOST
+            User $VPS_USER
+            IdentityFile ~/.ssh/deploy_key
+            ServerAliveInterval 15
+            ServerAliveCountMax 4
+          EOF
+
       - name: Record the version currently serving
         id: record
-        run: echo "previous=$(cat /opt/apps/portfolio-repo/.release 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+        run: echo "previous=$(ssh vps-deploy 'cat /opt/apps/portfolio-repo/.release 2>/dev/null || true')" >> "$GITHUB_OUTPUT"
 
-      # The archives saved by the build job; see the note there.
       - name: Download the image archives
         uses: actions/download-artifact@v8
         with:
@@ -140,17 +160,22 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/images
 
-      # The runner user has no Docker access. Its one sudo right is this root-owned
-      # wrapper: refuse a SHA not on main, check it out, run portfolio-saas/scripts/deploy.sh
-      # with IMAGE_TAG=<sha>, record it. Source: /usr/local/sbin/app-release.
-      - name: Pull images and restart
-        run: printf '%s\n' "$GHCR_TOKEN" | sudo -n /usr/local/sbin/app-release "$APP" "$TAG" "${{ github.actor }}" "$RUNNER_TEMP/images"
+      - name: Stream git bundle and images to VPS over SSH
+        run: |
+          git bundle create "$RUNNER_TEMP/${APP}.bundle" HEAD
+          scp -q "$RUNNER_TEMP/${APP}.bundle" "vps-deploy:/tmp/${APP}.bundle"
+          for tar in "$RUNNER_TEMP/images"/*.tar; do
+            [ -f "$tar" ] || continue
+            echo "Streaming $(basename "$tar") to VPS..."
+            ssh vps-deploy "docker load -q" < "$tar"
+          done
+
+      - name: Release and restart containers on VPS
+        run: ssh vps-deploy "/usr/local/sbin/app-release '$APP' '$TAG'"
 
       - name: Smoke-test through the public edge
         run: |
           for attempt in $(seq 1 20); do
-            # deploy.sh already checks readiness, workers, beat and the edge headers;
-            # this is the same view a user gets.
             if curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL/" &&
                curl -fsS -o /dev/null --max-time 10 "$PUBLIC_URL/api/health/ready/"; then
               echo "serving after ${attempt} attempt(s)"; exit 0
@@ -159,17 +184,11 @@ jobs:
           done
           echo "::error::$PUBLIC_URL did not answer after deploy"; exit 1
 
-      - name: Roll back to the previous release
+      - name: Roll back to the previous release (offline)
         if: failure() && steps.record.outputs.previous != '' && steps.record.outputs.previous != env.TAG
         env:
           PREVIOUS: ${{ steps.record.outputs.previous }}
         run: |
           echo "::warning::deploy failed - redeploying $PREVIOUS"
-          printf '%s\n' "$GHCR_TOKEN" | sudo -n /usr/local/sbin/app-release "$APP" "$PREVIOUS" "${{ github.actor }}"
+          ssh vps-deploy "/usr/local/sbin/app-release '$APP' '$PREVIOUS'"
           echo "::notice::rolled back to $PREVIOUS; this run stays red"
-
-      # About 0.5 GB per deploy on a shared 99 GB disk; the runner only clears its temp
-      # directory at the start of the next job.
-      - name: Remove the image archives
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/images"
