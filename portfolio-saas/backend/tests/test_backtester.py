@@ -141,7 +141,14 @@ def test_brsapi_disabled_refuses_brsapi_url(settings):
 def test_prune_superseded_codal_and_runs_keeps_current_version(settings):
     from datetime import timedelta
     from django.utils import timezone
-    from marketdata.models import CodalAnnouncement, CodalExtraction, CodalReport, WorkflowRun
+    from marketdata.models import (
+        CodalAnnouncement,
+        CodalArtifact,
+        CodalCandidateFact,
+        CodalExtraction,
+        CodalReport,
+        WorkflowRun,
+    )
     from marketdata.tasks import prune_superseded_codal_and_runs
 
     settings.CODAL_PARSER_VERSION = "7"
@@ -149,15 +156,24 @@ def test_prune_superseded_codal_and_runs_keeps_current_version(settings):
         tracing_no=990001, symbol="فولاد", title="t", date_publish="1405-01-01",
     )
     rep = CodalReport.objects.create(announcement=ann, parser_version="7", status="parsed")
-    CodalExtraction.objects.create(report=rep, parser_version="5", status="parsed")
-    CodalExtraction.objects.create(report=rep, parser_version="7", status="parsed")
+    art = CodalArtifact.objects.create(
+        report=rep, source_url="https://codal.ir/t.html", kind="html", checksum_sha256="abc",
+    )
+    old_ext = CodalExtraction.objects.create(
+        report=rep, artifact=art, checksum_sha256="abc", parser_version="5",
+    )
+    CodalCandidateFact.objects.create(extraction=old_ext, fact_code="revenue", raw_value="100")
+    CodalExtraction.objects.create(
+        report=rep, artifact=art, checksum_sha256="abc", parser_version="7",
+    )
 
-    old_run = WorkflowRun.objects.create(task_name="t", status="ok", started_at=timezone.now() - timedelta(days=10))
-    WorkflowRun.objects.filter(pk=old_run.pk).update(started_at=timezone.now() - timedelta(days=10))
-    fresh_run = WorkflowRun.objects.create(task_name="t", status="ok")
+    old_run = WorkflowRun.objects.create(workflow="t", outcome="success")
+    WorkflowRun.objects.filter(pk=old_run.pk).update(created_at=timezone.now() - timedelta(days=10))
+    fresh_run = WorkflowRun.objects.create(workflow="t", outcome="success")
 
     res = prune_superseded_codal_and_runs(keep_days=7, batch_size=100)
     assert res["deleted_extractions"] == 1
     assert res["deleted_runs"] == 1
     assert list(CodalExtraction.objects.values_list("parser_version", flat=True)) == ["7"]
+    assert CodalCandidateFact.objects.count() == 0
     assert WorkflowRun.objects.filter(pk=fresh_run.pk).exists()
