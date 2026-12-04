@@ -127,3 +127,37 @@ def test_run_backtest_batch_loads_candle_returns_and_tags_integrity():
     assert fail_rows.count() == 4
     assert all(r.passes_integrity is True for r in fsl_rows)
     assert all(r.passes_integrity is False for r in fail_rows)
+
+
+def test_brsapi_disabled_refuses_brsapi_url(settings):
+    from marketdata.fetchers import RetiredEndpointError, _request_json
+
+    settings.BRSAPI_ENABLED = False
+    with pytest.raises(RetiredEndpointError, match="BRSAPI_ENABLED=0"):
+        _request_json("https://BrsApi.ir/Api/Tsetmc/AllSymbols.php", quota_plan="tsetmc")
+
+
+@pytest.mark.django_db
+def test_prune_superseded_codal_and_runs_keeps_current_version(settings):
+    from datetime import timedelta
+    from django.utils import timezone
+    from marketdata.models import CodalAnnouncement, CodalExtraction, CodalReport, WorkflowRun
+    from marketdata.tasks import prune_superseded_codal_and_runs
+
+    settings.CODAL_PARSER_VERSION = "7"
+    ann = CodalAnnouncement.objects.create(
+        tracing_no="t-prune-1", symbol="فولاد", title="t", date_publish="1405-01-01",
+    )
+    rep = CodalReport.objects.create(announcement=ann, parser_version="7", status="parsed")
+    CodalExtraction.objects.create(report=rep, parser_version="5", status="parsed")
+    CodalExtraction.objects.create(report=rep, parser_version="7", status="parsed")
+
+    old_run = WorkflowRun.objects.create(task_name="t", status="ok", started_at=timezone.now() - timedelta(days=10))
+    WorkflowRun.objects.filter(pk=old_run.pk).update(started_at=timezone.now() - timedelta(days=10))
+    fresh_run = WorkflowRun.objects.create(task_name="t", status="ok")
+
+    res = prune_superseded_codal_and_runs(keep_days=7, batch_size=100)
+    assert res["deleted_extractions"] == 1
+    assert res["deleted_runs"] == 1
+    assert list(CodalExtraction.objects.values_list("parser_version", flat=True)) == ["7"]
+    assert WorkflowRun.objects.filter(pk=fresh_run.pk).exists()

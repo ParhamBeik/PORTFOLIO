@@ -450,6 +450,7 @@ WALLEX_BASE_URL = os.getenv("WALLEX_BASE_URL", "https://api.wallex.ir")
 # is a deploy-time env change rather than a code change.
 TSETMC_DIRECT_ENABLED = os.getenv("TSETMC_DIRECT_ENABLED", "0") == "1"
 TSETMC_DIRECT_BASE_URL = os.getenv("TSETMC_DIRECT_BASE_URL", "https://cdn.tsetmc.com")
+BRSAPI_ENABLED = os.getenv("BRSAPI_ENABLED", "1") == "1"
 
 # Politeness pacing for the free origins. Wallex served 60 requests in 17.1s with
 # no rate-limit headers and no throttling, i.e. it will let us take far more than
