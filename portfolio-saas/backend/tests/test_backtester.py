@@ -130,11 +130,11 @@ def test_run_backtest_batch_loads_candle_returns_and_tags_integrity():
 
 
 def test_brsapi_disabled_refuses_brsapi_url(settings):
-    from marketdata.fetchers import RetiredEndpointError, _request_json
+    from marketdata.fetchers import RetiredEndpointError, fetch_json
 
     settings.BRSAPI_ENABLED = False
     with pytest.raises(RetiredEndpointError, match="BRSAPI_ENABLED=0"):
-        _request_json("https://BrsApi.ir/Api/Tsetmc/AllSymbols.php", quota_plan="tsetmc")
+        fetch_json("https://BrsApi.ir/Api/Tsetmc/AllSymbols.php", quota_plan="tsetmc")
 
 
 @pytest.mark.django_db
@@ -146,7 +146,7 @@ def test_prune_superseded_codal_and_runs_keeps_current_version(settings):
 
     settings.CODAL_PARSER_VERSION = "7"
     ann = CodalAnnouncement.objects.create(
-        tracing_no="t-prune-1", symbol="فولاد", title="t", date_publish="1405-01-01",
+        tracing_no=990001, symbol="فولاد", title="t", date_publish="1405-01-01",
     )
     rep = CodalReport.objects.create(announcement=ann, parser_version="7", status="parsed")
     CodalExtraction.objects.create(report=rep, parser_version="5", status="parsed")
