@@ -2001,6 +2001,8 @@ def prune_superseded_codal_and_runs(keep_days: int = 7, batch_size: int = 5000) 
     """Delete superseded CodalExtraction trees and old WorkflowRun ledger rows."""
     from django.db.models import Exists, OuterRef
 
+    from marketdata.models import CodalExtraction
+
     current_ver = str(settings.CODAL_PARSER_VERSION)
     has_current = CodalExtraction.objects.filter(
         report_id=OuterRef("report_id"),
