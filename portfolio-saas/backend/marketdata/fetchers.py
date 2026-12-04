@@ -117,10 +117,16 @@ def fetch_json(
     A quota-exhaustion response trips the plan's circuit breaker, which is what
     stops the day now that no hardcoded daily ceiling exists.
     """
+    from django.conf import settings
+
     lowered_url = str(url or "").lower()
     if any(fragment in lowered_url for fragment in _RETIRED_URL_FRAGMENTS):
         raise RetiredEndpointError(
             f"Refusing request to retired BrsApi gold/currency URL: {url}"
+        )
+    if "brsapi.ir" in lowered_url and not getattr(settings, "BRSAPI_ENABLED", True):
+        raise RetiredEndpointError(
+            f"Refusing request to BrsApi (BRSAPI_ENABLED=0): {url}"
         )
     # Archive failures are rescheduled by ArchiveFetchState. Retrying inline
     # only holds a worker and can spend the provider quota several times for
@@ -263,6 +269,8 @@ def probe_meter(plan):
 
     from .quota import OTHER, QuotaExhausted, is_plan_blocked, reconcile_account
 
+    if not getattr(settings, "BRSAPI_ENABLED", True):
+        return None
     if plan not in _METER_PROBES:
         return None
     if is_plan_blocked(plan):

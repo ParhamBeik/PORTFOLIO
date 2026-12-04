@@ -237,13 +237,17 @@ app.conf.beat_schedule = {
         "task": "marketdata.tasks.warm_hot_caches",
         "schedule": 300.0,
     },
-    "backtest-universe-sweep-every-5-minutes": {
+    "backtest-universe-sweep-every-3-minutes": {
         "task": "marketdata.tasks.backtest_universe_sweep",
-        "schedule": 300.0,
+        "schedule": 180.0,
     },
-    "factor-scoring-sweep-every-20-minutes": {
+    "factor-scoring-sweep-every-10-minutes": {
         "task": "marketdata.tasks.factor_scoring_sweep",
-        "schedule": 1200.0,
+        "schedule": 600.0,
+    },
+    "prune-superseded-codal-and-runs-6h": {
+        "task": "marketdata.tasks.prune_superseded_codal_and_runs",
+        "schedule": 21600.0,
     },
 }
 

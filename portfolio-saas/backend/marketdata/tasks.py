@@ -1997,6 +1997,39 @@ def factor_scoring_sweep() -> dict:
 
 
 @shared_task(ignore_result=True)
+def prune_superseded_codal_and_runs(keep_days: int = 7, batch_size: int = 5000) -> dict:
+    """Delete superseded CodalExtraction trees and old WorkflowRun ledger rows."""
+    from django.db.models import Exists, OuterRef
+
+    from marketdata.models import CodalCandidateFact, CodalExtraction
+
+    current_ver = str(settings.CODAL_PARSER_VERSION)
+    has_current = CodalExtraction.objects.filter(
+        report_id=OuterRef("report_id"),
+        parser_version=current_ver,
+    )
+    stale_ids = list(
+        CodalExtraction.objects.exclude(parser_version=current_ver)
+        .filter(Exists(has_current))
+        .values_list("id", flat=True)[:batch_size]
+    )
+    deleted_extractions = 0
+    if stale_ids:
+        CodalCandidateFact.objects.filter(extraction_id__in=stale_ids).delete()
+        deleted_extractions, _ = CodalExtraction.objects.filter(id__in=stale_ids).delete()
+
+    cutoff = timezone.now() - timedelta(days=keep_days)
+    old_run_ids = list(
+        WorkflowRun.objects.filter(created_at__lt=cutoff).values_list("id", flat=True)[:batch_size]
+    )
+    deleted_runs = 0
+    if old_run_ids:
+        deleted_runs, _ = WorkflowRun.objects.filter(id__in=old_run_ids).delete()
+
+    return {"deleted_extractions": deleted_extractions, "deleted_runs": deleted_runs}
+
+
+@shared_task(ignore_result=True)
 def reparse_codal_artifacts_tick() -> int:
     """Re-parse archived Codal filings in MinIO without touching codal.ir."""
     if not settings.CODAL_ENABLED:
