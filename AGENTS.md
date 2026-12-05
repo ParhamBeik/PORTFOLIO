@@ -2,6 +2,13 @@
 
 Before changing anything that stores data (tables, hypertables, buckets, volumes, caches), read and follow [portfolio-saas/docs/STORAGE-POLICY.md](portfolio-saas/docs/STORAGE-POLICY.md). The VPS has no backups and a 100 GB disk shared by four apps. Portfolio history is kept in full and compressed losslessly; never thin it or replace it with links.
 
+## Check before push
+
+The pre-push hook in `.githooks/` runs CI's fast checks (Python lint, agent config sync,
+shell lint) on every push. Turn it on once per clone with
+`git config core.hooksPath .githooks`. Backend tests need PostgreSQL, so run them yourself
+before pushing backend changes.
+
 ## Before/after proof in PRs
 
 Every PR that changes what users see, or what the API returns, carries proof in its
