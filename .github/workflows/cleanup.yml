@@ -22,6 +22,7 @@ jobs:
     # them. 10 newest is weeks of releases: far more than auto-rollback (the
     # previous release) or a manual rollback realistically reaches back.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       packages: write
     strategy:
@@ -44,6 +45,7 @@ jobs:
     # is the only reliable signal. A branch that is the head of any open PR is
     # never touched, nor is the default branch.
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
       pull-requests: read
