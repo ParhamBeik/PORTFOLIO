@@ -30,10 +30,12 @@ across renames -- which is precisely why symbol-keyed history breaks when a
 company is renamed and this does not -- so `StockSymbolMetadata` should carry
 it before this lane is switched on.
 """
+from datetime import date as _date
 import logging
 
 from django.conf import settings
 
+from .. import jalali
 from .http import SourceResponseError, fetch, iran_egress_proxy
 
 logger = logging.getLogger(__name__)
@@ -54,9 +56,12 @@ ENDPOINTS = {
     "trade_last": "/api/Trade/GetTrade/{ins_code}",
     "market_watch": "/api/ClosingPrice/GetMarketWatch",
     "client_type": "/api/ClientType/GetClientType/{ins_code}/1/0",
+    "client_type_history": "/api/ClientType/GetClientTypeHistory/{ins_code}",
     "shareholders": "/api/Shareholder/GetInstrumentShareHolderLast/{ins_code}",
     "share_change": "/api/Instrument/GetInstrumentShareChange/{ins_code}",
 }
+
+TRADE_HISTORY_PATH = "/api/Trade/GetTradeHistory/{ins_code}/{date_int}/true"
 
 
 def _get(path, *, timeout=(5, 30)):
@@ -74,13 +79,13 @@ def _get(path, *, timeout=(5, 30)):
     return fetch(url, origin=ORIGIN, headers=HEADERS, proxy=proxy, timeout=timeout)
 
 
-def fetch_endpoint(name, ins_code=""):
+def fetch_endpoint(name, ins_code="", **kwargs):
     """One named endpoint, for probing and for the callers below."""
     try:
         template = ENDPOINTS[name]
     except KeyError:
         raise ValueError(f"Unknown TSETMC endpoint {name!r}.") from None
-    return _get(template.format(ins_code=ins_code))
+    return _get(template.format(ins_code=ins_code, **kwargs))
 
 
 def fetch_daily_history(ins_code):
@@ -171,3 +176,263 @@ def fetch_share_changes(ins_code):
             origin=ORIGIN,
         )
     return rows
+
+
+def fetch_client_type_history(ins_code):
+    """Full historical daily real/legal (retail vs institutional) series."""
+    payload = fetch_endpoint("client_type_history", ins_code)
+    rows = payload.get("clientType") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise SourceResponseError(
+            f"TSETMC client type history for {ins_code} had no clientType.",
+            origin=ORIGIN,
+        )
+    return rows
+
+
+def fetch_trade_history(ins_code, jalali_date):
+    """Tick-by-tick historical trades for one Jalali trading day."""
+    greg = jalali.to_gregorian(jalali_date)
+    if greg is None:
+        raise SourceResponseError(
+            f"Invalid Jalali date {jalali_date!r} for TSETMC trade history.",
+            origin=ORIGIN,
+        )
+    date_int = greg.strftime("%Y%m%d")
+    payload = _get(TRADE_HISTORY_PATH.format(ins_code=ins_code, date_int=date_int))
+    rows = payload.get("tradeHistory") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise SourceResponseError(
+            f"TSETMC trade history for {ins_code} on {jalali_date} had no tradeHistory.",
+            origin=ORIGIN,
+        )
+    return rows
+
+
+# ------------------------------------------------------------------ adapters
+
+def _deven_to_jalali(deven) -> str:
+    """Convert TSETMC Gregorian YYYYMMDD integer into normalized YYYY-MM-DD Jalali."""
+    try:
+        n = int(deven)
+    except (TypeError, ValueError):
+        return ""
+    if n < 19900101 or n > 21001231:
+        return ""
+    year, rem = divmod(n, 10000)
+    month, day = divmod(rem, 100)
+    try:
+        return jalali.from_gregorian(_date(year, month, day))
+    except ValueError:
+        return ""
+
+
+def _format_heven(heven) -> str:
+    """Convert TSETMC HHMMSS integer into HH:MM:SS string."""
+    try:
+        n = int(heven or 0)
+    except (TypeError, ValueError):
+        return "00:00:00"
+    if n < 0 or n >= 240000:
+        return "00:00:00"
+    s = f"{n:06d}"
+    hh, mm, ss = int(s[:2]), int(s[2:4]), int(s[4:6])
+    if mm >= 60 or ss >= 60:
+        return "00:00:00"
+    return f"{hh:02d}:{mm:02d}:{ss:02d}"
+
+
+def adapt_daily_history(rows: list[dict]) -> list[dict]:
+    """Adapt TSETMC closingPriceDaily rows to ingest_daily_history payload shape."""
+    out = []
+    for rec in rows or []:
+        jdate = _deven_to_jalali(rec.get("dEven"))
+        if not jdate:
+            continue
+        pc = rec.get("pClosing") or 0
+        pl = rec.get("pDrCotVal") or 0
+        py = rec.get("priceYesterday") or 0
+        pcc = pc - py if py else 0
+        plc = pl - py if py else 0
+        out.append({
+            "date": jdate,
+            "time": _format_heven(rec.get("hEven")),
+            "pmin": rec.get("priceMin") or 0,
+            "pmax": rec.get("priceMax") or 0,
+            "py": py,
+            "pf": rec.get("priceFirst") or 0,
+            "pl": pl,
+            "plc": plc,
+            "pc": pc,
+            "pcc": pcc,
+            "tno": int(rec.get("zTotTran") or 0),
+            "tvol": int(rec.get("qTotTran5J") or 0),
+            "tval": int(rec.get("qTotCap") or 0),
+        })
+    return out
+
+
+def adapt_real_legal(rows: list[dict]) -> list[dict]:
+    """Adapt TSETMC GetClientTypeHistory rows to ingest_real_legal payload shape."""
+    out = []
+    for rec in rows or []:
+        jdate = _deven_to_jalali(rec.get("recDate"))
+        if not jdate:
+            continue
+        out.append({
+            "date": jdate,
+            "Buy_CountI": int(rec.get("buy_I_Count") or 0),
+            "Buy_CountN": int(rec.get("buy_N_Count") or 0),
+            "Sell_CountI": int(rec.get("sell_I_Count") or 0),
+            "Sell_CountN": int(rec.get("sell_N_Count") or 0),
+            "Buy_I_Volume": int(rec.get("buy_I_Volume") or 0),
+            "Buy_N_Volume": int(rec.get("buy_N_Volume") or 0),
+            "Sell_I_Volume": int(rec.get("sell_I_Volume") or 0),
+            "Sell_N_Volume": int(rec.get("sell_N_Volume") or 0),
+            "Buy_I_Value": int(rec.get("buy_I_Value") or 0),
+            "Buy_N_Value": int(rec.get("buy_N_Value") or 0),
+            "Sell_I_Value": int(rec.get("sell_I_Value") or 0),
+            "Sell_N_Value": int(rec.get("sell_N_Value") or 0),
+        })
+    return out
+
+
+def adapt_candles_unadjusted(daily_rows: list[dict]) -> dict:
+    """Adapt TSETMC closingPriceDaily rows to unadjusted Candlestick.php shape."""
+    candles = []
+    for rec in daily_rows or []:
+        vol = int(rec.get("qTotTran5J") or 0)
+        if vol <= 0:
+            continue
+        jdate = _deven_to_jalali(rec.get("dEven"))
+        if not jdate:
+            continue
+        close = rec.get("pClosing") or rec.get("pDrCotVal") or 0
+        if close <= 0:
+            continue
+        op = rec.get("priceFirst") or close
+        hi = rec.get("priceMax") or max(op, close)
+        lo = rec.get("priceMin") or min(op, close)
+        candles.append({
+            "date": jdate,
+            "open": op,
+            "high": max(hi, op, close),
+            "low": min(lo, op, close) if lo > 0 else min(op, close),
+            "close": close,
+            "volume": vol,
+        })
+    return {"candle_daily": candles}
+
+
+def build_adjusted_candles(daily_rows: list[dict], share_changes: list[dict]) -> dict:
+    """Compute capital-increase-adjusted candles from daily history + share changes.
+
+    For every share change on `dEven` with `old > 0` and `new > 0`, prices strictly
+    before `dEven` are scaled by `old / new` (and volumes by `new / old`) so
+    historical returns are continuous across stock splits and capital raises.
+    """
+    events = []
+    for sc in share_changes or []:
+        try:
+            d = int(sc.get("dEven") or 0)
+            old = float(sc.get("numberOfShareOld") or 0)
+            new = float(sc.get("numberOfShareNew") or 0)
+        except (TypeError, ValueError):
+            continue
+        if d > 0 and old > 0 and new > 0 and old != new:
+            events.append((d, old / new))
+    events.sort(key=lambda x: x[0])
+
+    candles = []
+    for rec in daily_rows or []:
+        vol = int(rec.get("qTotTran5J") or 0)
+        if vol <= 0:
+            continue
+        try:
+            deven = int(rec.get("dEven") or 0)
+        except (TypeError, ValueError):
+            continue
+        jdate = _deven_to_jalali(deven)
+        if not jdate:
+            continue
+        close = float(rec.get("pClosing") or rec.get("pDrCotVal") or 0)
+        if close <= 0:
+            continue
+
+        factor = 1.0
+        for ev_date, ratio in events:
+            if deven < ev_date:
+                factor *= ratio
+
+        op = float(rec.get("priceFirst") or close) * factor
+        hi = float(rec.get("priceMax") or max(op / factor, close)) * factor
+        lo_raw = float(rec.get("priceMin") or 0)
+        lo = (lo_raw * factor) if lo_raw > 0 else min(op, close * factor)
+        cl = close * factor
+        candles.append({
+            "date": jdate,
+            "open": round(op, 2),
+            "high": round(max(hi, op, cl), 2),
+            "low": round(min(lo, op, cl), 2),
+            "close": round(cl, 2),
+            "volume": max(1, int(round(vol / factor))) if factor > 0 else vol,
+        })
+    return {"candle_daily_adjusted": candles}
+
+
+def adapt_shareholders(rows: list[dict]) -> list[dict]:
+    """Adapt TSETMC GetInstrumentShareHolderLast rows to ingest_shareholders shape."""
+    out = []
+    for idx, rec in enumerate(rows or []):
+        sh_id = rec.get("shareHolderShareID") or rec.get("shareHolderID")
+        name = (rec.get("shareHolderName") or "").strip()
+        if not sh_id:
+            if not name:
+                continue
+            sh_id = f"name_{idx}_{abs(hash(name)) % 1000000}"
+        out.append({
+            "id": str(sh_id),
+            "name": name,
+            "volume": int(rec.get("numberOfShares") or 0),
+            "percent": float(rec.get("perOfShares") or 0.0),
+            "change": int(rec.get("changeAmount") or 0),
+        })
+    return out
+
+
+def adapt_trade_ticks(rows: list[dict]) -> list[dict]:
+    """Adapt TSETMC GetTradeHistory rows to ingest_transactions shape."""
+    out = []
+    for rec in rows or []:
+        if rec.get("canceled") == 1:
+            continue
+        price = rec.get("pTran")
+        vol = rec.get("qTitTran")
+        ntran = rec.get("nTran")
+        if ntran is None or not price or not vol or price <= 0 or vol <= 0:
+            continue
+        out.append({
+            "row": int(ntran),
+            "time": _format_heven(rec.get("hEven")),
+            "price": price,
+            "volume": int(vol),
+        })
+    return out
+
+
+def adapt_instrument_info(ins_code, payload: dict) -> dict | None:
+    """Adapt TSETMC GetInstrumentInfo response to ingest_symbol_metadata shape."""
+    info = (payload or {}).get("instrumentInfo") if isinstance(payload, dict) else None
+    if not isinstance(info, dict):
+        return None
+    sector = info.get("sector") or {}
+    eps_info = info.get("eps") or {}
+    return {
+        "id": int(ins_code),
+        "l18": (info.get("lVal18AFC") or info.get("lVal18") or "").strip(),
+        "l30": (info.get("lVal30") or "").strip(),
+        "isin": (info.get("cIsin") or "").strip(),
+        "cs": (sector.get("lSecVal") or "").strip(),
+        "eps": eps_info.get("estimatedEPS"),
+        "z": info.get("zTitad"),
+    }
