@@ -186,6 +186,29 @@ def _market_snapshot_payload(asset_class, endpoint_key, api_key):
         except SourceError as exc:
             logger.warning("Wallex snapshot fetch failed; using BrsApi fallback: %s", exc)
 
+    if asset_class == "commodity" and (
+        getattr(settings, "TGJU_ENABLED", False) or not getattr(settings, "BRSAPI_ENABLED", True)
+    ):
+        from .sources import tgju
+        from .sources.http import SourceError
+
+        try:
+            rows = [
+                {
+                    "symbol": row["symbol"],
+                    "price": row["price"],
+                    "unit": row["unit"],
+                }
+                for row in tgju.live_rows()
+                if row.get("symbol") and row.get("price") is not None
+            ]
+            if rows:
+                return rows
+        except SourceError as exc:
+            logger.warning("TGJU commodity snapshot fetch failed: %s", exc)
+            if not getattr(settings, "BRSAPI_ENABLED", True):
+                return []
+
     from .fetchers import fetch_derivatives
 
     return fetch_derivatives(api_key, endpoint_key)
@@ -911,32 +934,54 @@ def sync_symbol_metadata():
 
     outcome = _ledgered("sync_symbol_metadata", destination_table="StockSymbolMetadata")
     try:
+        use_direct = bool(
+            getattr(settings, "TSETMC_DIRECT_ENABLED", False)
+            or not getattr(settings, "BRSAPI_ENABLED", True)
+        )
         key = settings.TSETMC_API_KEY
-        if not key:
+        if not use_direct and not key:
             _finish_ok(outcome, metadata={"reason": "no_api_key"})
             return
 
         # Symbols ending in a digit are secondary boards ("سامان2"); the provider
         # has no fundamentals row for them.
         candidates = [s for s in tracked_tse_symbols() if not re.search(r"\d$", s)]
-        seen = dict(
-            StockSymbolMetadata.objects.filter(l18__in=candidates).values_list(
-                "l18", "updated_at"
-            )
+        seen_rows = StockSymbolMetadata.objects.filter(l18__in=candidates).values_list(
+            "l18", "updated_at", "ins_code"
         )
+        seen = {l18: updated for l18, updated, _ in seen_rows}
+        ins_by_l18 = {l18: str(ins) for l18, _, ins in seen_rows if ins}
         # Never-fetched first (None sorts before any timestamp), then oldest.
         candidates.sort(key=lambda s: (seen.get(s) is not None, seen.get(s)))
 
         count = 0
         stopped = ""
-        for symbol in candidates:
-            try:
-                ingest.ingest_symbol_metadata(fetch_symbol_data(key, symbol))
-            except QuotaExhausted as exc:
-                stopped = exc.reason
-                break
-            _pause()
-            count += 1
+        if use_direct:
+            from .sources import tsetmc_direct
+            from .sources.http import SourceError
+
+            for symbol in candidates[:200]:
+                ins_code = ins_by_l18.get(symbol)
+                if not ins_code:
+                    continue
+                try:
+                    raw = tsetmc_direct.fetch_endpoint("instrument_info", ins_code)
+                    adapted = tsetmc_direct.adapt_instrument_info(ins_code, raw)
+                    if adapted:
+                        ingest.ingest_symbol_metadata(adapted)
+                        count += 1
+                except SourceError as exc:
+                    logger.warning("Direct instrument_info failed for %s: %s", symbol, exc)
+                _pause()
+        else:
+            for symbol in candidates:
+                try:
+                    ingest.ingest_symbol_metadata(fetch_symbol_data(key, symbol))
+                except QuotaExhausted as exc:
+                    stopped = exc.reason
+                    break
+                _pause()
+                count += 1
         _finish_ok(
             outcome,
             rows_accepted=count,
@@ -1997,7 +2042,7 @@ def factor_scoring_sweep() -> dict:
 
 
 @shared_task(ignore_result=True)
-def prune_superseded_codal_and_runs(keep_days: int = 7, batch_size: int = 5000) -> dict:
+def prune_superseded_codal_and_runs(keep_days: int = 3, batch_size: int = 15000) -> dict:
     """Delete superseded CodalExtraction trees and old WorkflowRun ledger rows."""
     from django.db.models import Exists, OuterRef
 
@@ -2045,33 +2090,10 @@ def reparse_codal_artifacts_tick() -> int:
         logger.exception("Could not decode pending Codal tasks; skipping reparse sweep.")
         return 0
 
+    # Only re-parse archived filings whose parser_version lags CODAL_PARSER_VERSION.
+    # Re-queuing current-version NEEDS_REVIEW/UNSUPPORTED rows every 24h burned
+    # ~35k partial runs/day without changing facts and bloated WorkflowRun.
     ids = _stale_parser_codal_ids(limit, exclude=pending_ids, archived_only=True)
-    if len(ids) < limit:
-        cutoff = timezone.now() - timedelta(hours=24)
-        extra_ids = list(
-            CodalAnnouncement.objects.filter(
-                report__status__in=(
-                    CodalReport.Status.NEEDS_REVIEW,
-                    CodalReport.Status.UNSUPPORTED,
-                ),
-                report__updated_at__lt=cutoff,
-                report__artifacts__fetch_status=CodalArtifact.FetchStatus.STORED,
-            )
-            .exclude(
-                report__artifacts__fetch_status__in=(
-                    CodalArtifact.FetchStatus.PENDING,
-                    CodalArtifact.FetchStatus.FAILED,
-                    CodalArtifact.FetchStatus.BLOCKED_NETWORK,
-                    CodalArtifact.FetchStatus.BLOCKED_STORAGE,
-                )
-            )
-            .exclude(pk__in=set(ids) | pending_ids)
-            .order_by("report__updated_at")
-            .distinct()
-            .values_list("id", flat=True)[: limit - len(ids)]
-        )
-        ids += extra_ids
-
     if not ids:
         return 0
     return _dispatch_codal_ids(ids, slots=limit)

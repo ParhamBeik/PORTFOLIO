@@ -42,6 +42,7 @@ from .models import (
     RealLegalHistory,
     RejectedRecord,
     ShareholderRecord,
+    StockSymbolMetadata,
     StockTransactionTick,
     TickDaySummary,
 )
@@ -354,29 +355,94 @@ def ensure_archive_states(stock_symbols=None, gold_symbols=None):
         ArchiveFetchState.objects.bulk_create(missing, ignore_conflicts=True)
 
 
+def _use_tsetmc_direct() -> bool:
+    """Use unmetered direct TSETMC when enabled or when BrsApi is switched off."""
+    return bool(
+        getattr(settings, "TSETMC_DIRECT_ENABLED", False)
+        or not getattr(settings, "BRSAPI_ENABLED", True)
+    )
+
+
+def _resolve_ins_code(symbol: str) -> str | None:
+    ins_code = (
+        StockSymbolMetadata.objects.filter(l18=symbol)
+        .values_list("ins_code", flat=True)
+        .first()
+    )
+    return str(ins_code) if ins_code else None
+
+
+def _tsetmc_daily_rows(ins_code: str) -> list[dict]:
+    """Fetch TSETMC daily history once per symbol and share across history+candle jobs."""
+    from .sources import tsetmc_direct
+    from .sources.http import SourceError
+
+    key = f"tsetmc:daily_history:{ins_code}"
+    cached = cache.get(key)
+    if isinstance(cached, list):
+        return cached
+    try:
+        rows = tsetmc_direct.fetch_daily_history(ins_code)
+    except SourceError as exc:
+        raise MarketDataFetchError(str(exc)) from exc
+    cache.set(key, rows, timeout=600)
+    return rows
+
+
 def _fetch_and_ingest(state):
     endpoint = state.endpoint
     symbol = state.symbol
     if endpoint in _RETIRED_ARCHIVE_ENDPOINTS:
         # No request; empty expected/stored marks verified_complete and stops retries.
         return (0, 0), set(), set()
+
+    use_direct = _use_tsetmc_direct()
+    ins_code = None
+    if use_direct and endpoint in (
+        ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED,
+        ArchiveFetchState.Endpoint.STOCK_HISTORY_ADJUSTED,
+        ArchiveFetchState.Endpoint.STOCK_CANDLE_UNADJUSTED,
+        ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED,
+        ArchiveFetchState.Endpoint.SHAREHOLDER_RECORDS,
+        ArchiveFetchState.Endpoint.STOCK_TRANSACTION_TICKS,
+    ):
+        ins_code = _resolve_ins_code(symbol)
+        if not ins_code:
+            logger.info("Skipping direct TSETMC %s for %s: no ins_code in metadata.", endpoint, symbol)
+            return (0, 0), set(), set()
+
     if endpoint == ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED:
-        if endpoint in _FULL_HISTORY:
-            increment_historical_full_used()
-        payload = fetch_daily_history(settings.TSETMC_API_KEY, symbol, history_type=0)
+        if use_direct:
+            from .sources import tsetmc_direct
+
+            payload = tsetmc_direct.adapt_daily_history(_tsetmc_daily_rows(ins_code))
+        else:
+            if endpoint in _FULL_HISTORY:
+                increment_historical_full_used()
+            payload = fetch_daily_history(settings.TSETMC_API_KEY, symbol, history_type=0)
         result = ingest.ingest_daily_history(symbol, payload)
         expected = _record_dates(payload)
         stored = set(DailyStockHistory.objects.filter(
             symbol=symbol, date__in=expected
         ).values_list("date", flat=True))
     elif endpoint == ArchiveFetchState.Endpoint.STOCK_HISTORY_ADJUSTED:
-        if endpoint in _FULL_HISTORY:
-            increment_historical_full_used()
-        # Misnamed enum kept for DB compatibility: type=1 is the Real/Legal
-        # participant breakdown, not adjusted prices (those live in MarketCandle
-        # "1d_adj"). Verified on the breakdown columns, not on date presence, so
-        # a payload that lands nothing can no longer report complete.
-        payload = fetch_daily_history(settings.TSETMC_API_KEY, symbol, history_type=1)
+        if use_direct:
+            from .sources import tsetmc_direct
+            from .sources.http import SourceError
+
+            try:
+                raw_rows = tsetmc_direct.fetch_client_type_history(ins_code)
+            except SourceError as exc:
+                raise MarketDataFetchError(str(exc)) from exc
+            payload = tsetmc_direct.adapt_real_legal(raw_rows)
+        else:
+            if endpoint in _FULL_HISTORY:
+                increment_historical_full_used()
+            # Misnamed enum kept for DB compatibility: type=1 is the Real/Legal
+            # participant breakdown, not adjusted prices (those live in MarketCandle
+            # "1d_adj"). Verified on the breakdown columns, not on date presence, so
+            # a payload that lands nothing can no longer report complete.
+            payload = fetch_daily_history(settings.TSETMC_API_KEY, symbol, history_type=1)
         result = ingest.ingest_real_legal(symbol, payload)
         expected = _record_dates(payload)
         stored = set(RealLegalHistory.objects.filter(
@@ -396,18 +462,34 @@ def _fetch_and_ingest(state):
                 "unadjusted history pass must land first."
             )
     elif endpoint == ArchiveFetchState.Endpoint.STOCK_CANDLE_UNADJUSTED:
-        if endpoint in _FULL_HISTORY:
-            increment_historical_full_used()
-        payload = fetch_candlesticks(settings.TSETMC_API_KEY, symbol, candle_type=2)
+        if use_direct:
+            from .sources import tsetmc_direct
+
+            payload = tsetmc_direct.adapt_candles_unadjusted(_tsetmc_daily_rows(ins_code))
+        else:
+            if endpoint in _FULL_HISTORY:
+                increment_historical_full_used()
+            payload = fetch_candlesticks(settings.TSETMC_API_KEY, symbol, candle_type=2)
         result = ingest.ingest_candles(symbol, 2, payload)
         expected = _candle_dates(payload)
         stored = set(MarketCandle.objects.filter(
             symbol=symbol, timeframe="1d_unadj", date_time__in=expected
         ).values_list("date_time", flat=True))
     elif endpoint == ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED:
-        if endpoint in _FULL_HISTORY:
-            increment_historical_full_used()
-        payload = fetch_candlesticks(settings.TSETMC_API_KEY, symbol, candle_type=3)
+        if use_direct:
+            from .sources import tsetmc_direct
+            from .sources.http import SourceError
+
+            daily_rows = _tsetmc_daily_rows(ins_code)
+            try:
+                share_changes = tsetmc_direct.fetch_share_changes(ins_code)
+            except SourceError as exc:
+                raise MarketDataFetchError(str(exc)) from exc
+            payload = tsetmc_direct.build_adjusted_candles(daily_rows, share_changes)
+        else:
+            if endpoint in _FULL_HISTORY:
+                increment_historical_full_used()
+            payload = fetch_candlesticks(settings.TSETMC_API_KEY, symbol, candle_type=3)
         result = ingest.ingest_candles(symbol, 3, payload)
         expected = _candle_dates(payload)
         stored = set(MarketCandle.objects.filter(
@@ -417,7 +499,17 @@ def _fetch_and_ingest(state):
         payload, result, expected, stored = _fetch_codal_pages(symbol)
     elif endpoint == ArchiveFetchState.Endpoint.SHAREHOLDER_RECORDS:
         day = jalali.from_gregorian(jalali.tehran_day())
-        payload = fetch_shareholders(settings.TSETMC_API_KEY, symbol=symbol)
+        if use_direct:
+            from .sources import tsetmc_direct
+            from .sources.http import SourceError
+
+            try:
+                raw_sh = tsetmc_direct.fetch_shareholders(ins_code)
+            except SourceError as exc:
+                raise MarketDataFetchError(str(exc)) from exc
+            payload = tsetmc_direct.adapt_shareholders(raw_sh)
+        else:
+            payload = fetch_shareholders(settings.TSETMC_API_KEY, symbol=symbol)
         result = ingest.ingest_shareholders(symbol, payload, date=day)
         expected = _shareholder_keys(payload, day)
         stored = {
@@ -427,41 +519,29 @@ def _fetch_and_ingest(state):
             ).values_list("shareholder_id", "date")
         } & expected
     elif endpoint == ArchiveFetchState.Endpoint.STOCK_TRANSACTION_TICKS:
-        # Every other branch reserves quota on its first line, so a refusal costs
-        # nothing. This one has to work out WHICH day to ask for before it can
-        # ask, and that work -- the trading calendar, the stored-day set, the
-        # unreconciled set, the reversal labels -- is the most expensive in the
-        # module. Doing it and then being refused is pure waste, and it was the
-        # dominant cost on the archive pool: 8,461 paced refusals in one hour at
-        # 536ms each is 4,539 seconds of compute per wall-clock hour, against 465
-        # fetches that actually happened.
-        #
-        # Advisory only. `reserve_request` immediately below is still the real,
-        # atomic gate; this just declines to prepare a request the plan already
-        # has no room for.
-        # Ticks always bill TSETMC (`Tsetmc/Transaction.php`, and the registry
-        # entry takes the default plan), so the plan is a constant here rather
-        # than something to look up.
-        require_archive_room(TSETMC)
+        if not use_direct:
+            require_archive_room(TSETMC)
         pending = _tick_dates_needed(symbol, state.target_window_days)
         if not pending:
-            # Nothing pending means one of two opposite things. With no daily
-            # candles there is nothing to fetch against and the candle pass must
-            # run first. With candles, every trading day is already stored and
-            # reconciled -- that is completion. Treating both as an error flipped
-            # finished symbols back to incomplete on every tick, so they never
-            # converged and burned a retry slot forever.
             if not _tick_trading_days(symbol, state.target_window_days):
                 raise MarketDataFetchError(
                     "No trading days known for this symbol yet; daily candles must be "
                     "backfilled first to know which dates have ticks."
                 )
-            # No request was made, so no quota was spent. Return early: the
-            # payload guards below have nothing to check.
             covered = _tick_dates_stored(symbol)
             return (0, 0), covered, covered
         day = pending[0]
-        payload = fetch_transactions(settings.TSETMC_API_KEY, symbol=symbol, date=day)
+        if use_direct:
+            from .sources import tsetmc_direct
+            from .sources.http import SourceError
+
+            try:
+                raw_ticks = tsetmc_direct.fetch_trade_history(ins_code, day)
+            except SourceError as exc:
+                raise MarketDataFetchError(str(exc)) from exc
+            payload = tsetmc_direct.adapt_trade_ticks(raw_ticks)
+        else:
+            payload = fetch_transactions(settings.TSETMC_API_KEY, symbol=symbol, date=day)
         accepted_ticks, rejected_ticks = ingest.screen(
             "tick",
             payload if isinstance(payload, list) else [],
