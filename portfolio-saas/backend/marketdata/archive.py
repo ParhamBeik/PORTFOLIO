@@ -280,13 +280,10 @@ def source_for(endpoint):
     return endpoint_registry.source_for(_ENDPOINT_REGISTRY_KEY.get(endpoint, ""))
 
 
-_BRSAPI_ARCHIVE_ENDPOINTS = frozenset({
-    ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED,
-    ArchiveFetchState.Endpoint.STOCK_HISTORY_ADJUSTED,
-    ArchiveFetchState.Endpoint.STOCK_CANDLE_UNADJUSTED,
-    ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED,
-    ArchiveFetchState.Endpoint.STOCK_TRANSACTION_TICKS,
-    ArchiveFetchState.Endpoint.SHAREHOLDER_RECORDS,
+# Endpoints that still depend exclusively on BrsApi (no direct TSETMC or TGJU
+# path). The six TSE stock/tick/shareholder endpoints route via tsetmc_direct
+# when BRSAPI_ENABLED=0, and GOLD_DAILY routes via TGJU.
+_BRSAPI_ONLY_ARCHIVE_ENDPOINTS = frozenset({
     ArchiveFetchState.Endpoint.CODAL_ANNOUNCEMENTS,
     ArchiveFetchState.Endpoint.ETF_NAV_DAILY,
 })
@@ -304,12 +301,10 @@ def disabled_endpoints():
     from .codal_discovery import promoting
 
     disabled = set()
-    # When BrsApi is switched off (BRSAPI_ENABLED=0), every archive endpoint
-    # backed by brsapi.ir fails immediately with RetiredEndpointError. Excluding
-    # them here prevents the archive scheduler from claiming and logging
-    # millions of doomed retry runs while keeping TGJU (GOLD_DAILY) active.
+    # When BrsApi is switched off (BRSAPI_ENABLED=0), exclude endpoints that
+    # still have no direct-TSETMC/TGJU fallback so they do not spin in retries.
     if not getattr(settings, "BRSAPI_ENABLED", True):
-        disabled.update(_BRSAPI_ARCHIVE_ENDPOINTS)
+        disabled.update(_BRSAPI_ONLY_ARCHIVE_ENDPOINTS)
     # Off when Codal is off, and off when codal.ir itself writes the filing
     # list: BrsApi's list spent ~1,100 AIO requests a day for what the crawl
     # now gets free.
