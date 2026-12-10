@@ -67,7 +67,7 @@ export function Card({ title, subtitle, info, actions, children, testId, classNa
   return (
     <section
       data-testid={testId}
-      className={`rounded-xl border border-border bg-panel p-4 sm:p-5 ${className}`}
+      className={`surface-card rounded-2xl border border-border bg-panel p-4 sm:p-5 ${className}`}
     >
       {(title || actions) && (
         <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
@@ -143,7 +143,7 @@ export function StatTile({ label, value, sub, valueTone = "neutral", size = "md"
   return (
     <div
       data-testid={testId}
-      className={`rounded-lg border border-border bg-panel-2 px-4 ${size === "lg" ? "py-4" : "py-3"}`}
+      className={`rounded-xl border border-border bg-panel-2 px-4 ${size === "lg" ? "py-4" : "py-3"}`}
     >
       <div className="text-xs font-medium tracking-wide text-muted uppercase">{t(label)}</div>
       <div className={`mt-1 font-semibold ${size === "lg" ? "text-4xl" : "text-2xl"} ${tone[valueTone]}`}>
@@ -607,17 +607,45 @@ export function Pager({ page, count, pageSize = 25, onPage, testId }) {
  * front. Pass the height the panel will actually render (for a chart, its
  * `height` prop).
  */
-export function Loading({ children = "Loading…", testId, minHeight }) {
+export function Loading({ children = "Loading…", testId, minHeight, shape = "default" }) {
   const t = useT();
   return (
-    <p
+    <div
       role="status"
       data-testid={testId}
-      className="flex items-center justify-center py-8 text-center text-sm text-muted"
+      className="flex flex-col justify-center gap-3 py-4"
       style={minHeight ? { minHeight } : undefined}
     >
-      {t(children)}
-    </p>
+      <span className="sr-only">{t(children)}</span>
+      {shape === "hero" ? (
+        <div className="space-y-3" aria-hidden="true">
+          <div className="skeleton-block h-3.5 w-24" />
+          <div className="skeleton-block h-11 w-64 max-w-full" />
+          <div className="flex flex-wrap gap-2">
+            <div className="skeleton-block h-6 w-28 rounded-full" />
+            <div className="skeleton-block h-6 w-32 rounded-full" />
+            <div className="skeleton-block h-6 w-24 rounded-full" />
+          </div>
+        </div>
+      ) : shape === "chart" ? (
+        <div className="flex flex-1 flex-col justify-between gap-3" aria-hidden="true">
+          <div className="skeleton-block h-4 w-40" />
+          <div className="skeleton-block min-h-[180px] flex-1 w-full rounded-xl" />
+        </div>
+      ) : shape === "table" ? (
+        <div className="space-y-2.5" aria-hidden="true">
+          <div className="skeleton-block h-9 w-full" />
+          <div className="skeleton-block h-9 w-full opacity-85" />
+          <div className="skeleton-block h-9 w-full opacity-70" />
+          <div className="skeleton-block h-9 w-5/6 opacity-55" />
+        </div>
+      ) : (
+        <div className="mx-auto w-full max-w-md space-y-2.5 py-4" aria-hidden="true">
+          <div className="skeleton-block h-4 w-3/4 mx-auto" />
+          <div className="skeleton-block h-4 w-1/2 mx-auto opacity-75" />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -658,13 +686,13 @@ export const ErrorState = ({ error, onRetry, testId }) => (
  *
  *   <Async {...state}>{(data) => <Table … />}</Async>
  */
-export function Async({ data, error, loading, reload, children, empty, testId, minHeight }) {
+export function Async({ data, error, loading, reload, children, empty, testId, minHeight, shape }) {
   // `minHeight` applies only to the transient states. Putting it on the loaded
   // branch too would mean wrapping `children` in an extra element, which changes
   // the DOM every page and test already depends on -- and the loaded content is
   // the thing defining the height in the first place.
   if (error) return <ErrorState error={error} onRetry={reload} testId={testId} />;
-  if (loading && data == null) return <Loading testId={testId} minHeight={minHeight} />;
+  if (loading && data == null) return <Loading testId={testId} minHeight={minHeight} shape={shape} />;
   if (data == null) {
     return <Empty testId={testId} minHeight={minHeight}>{empty || "No data yet."}</Empty>;
   }

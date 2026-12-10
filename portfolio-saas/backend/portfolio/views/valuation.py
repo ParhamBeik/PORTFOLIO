@@ -3,10 +3,12 @@
 Live valuation, the net-worth series, the price screen and performance.
 All of it reads; none of it writes."""
 import bisect
+import hashlib
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.conf import settings
-from django.db.models import Avg, Q
+from django.core.cache import cache
+from django.db.models import Avg, Count, Max, Q, Sum
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 from rest_framework import status
@@ -14,7 +16,7 @@ from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from ..models import Holding, LedgerEntry, Price, Snapshot, Transaction, USD_QUOTED_KEYS
+from ..models import Account, Holding, LedgerEntry, Liability, Price, Snapshot, Transaction, USD_QUOTED_KEYS
 from ..services import get_latest_prices, value_account, value_user
 from ..services.catalog import resolve_asset_key
 from ..services.valuation import (
@@ -368,6 +370,54 @@ def _net_flows_after(accounts, series, basis):
     return str(net.quantize(Decimal("0.01")))
 
 
+SNAPSHOT_CACHE_TTL = 60
+
+
+def _snapshots_cache_key(user, account, today, raw_days, basis, include_real) -> str:
+    """Self-invalidating key for SnapshotListView so repeat loads hit Redis."""
+    acct_qs = Account.objects.filter(pk=account.pk) if account is not None else user.accounts.all()
+    hold_qs = Holding.objects.filter(account=account) if account is not None else Holding.objects.filter(account__user=user)
+    liab_qs = Liability.objects.filter(account=account) if account is not None else Liability.objects.filter(account__user=user)
+    led_qs = LedgerEntry.objects.filter(account=account) if account is not None else LedgerEntry.objects.filter(account__user=user)
+    snap_qs = Snapshot.objects.filter(user=user, account=account) if account is not None else Snapshot.objects.filter(user=user, account=None)
+
+    acct_sig = acct_qs.aggregate(c=Count("id"), u=Max("updated_at"), cash=Sum("cash_balance_tomans"))
+    hold_sig = hold_qs.aggregate(
+        c=Count("id"),
+        u=Max("updated_at"),
+        q=Sum("quantity_atomic"),
+        h=Count("id", filter=Q(is_hidden=True)),
+    )
+    liab_sig = liab_qs.aggregate(c=Count("id"), u=Max("updated_at"), s=Sum("amount_tomans"))
+    led_sig = led_qs.aggregate(c=Count("id"), u=Max("updated_at"), r=Count("id", filter=Q(removed_at__isnull=False)))
+    snap_sig = snap_qs.aggregate(c=Count("id"), m=Max("id"), s=Sum("total_value_tomans"))
+    price_max = Price.objects.order_by("-id").values_list("id", flat=True).first() or 0
+    fx_max = GoldCurrencyHistory.objects.order_by("-id").values_list("id", flat=True).first() or 0
+    cpi_sig = (
+        tuple(sorted((getattr(settings, "CPI_BY_JALALI_YEAR", None) or {}).items())),
+        tuple(sorted(getattr(settings, "CPI_ESTIMATED_YEARS", None) or ())),
+        getattr(settings, "CPI_VERIFIED_THROUGH_YEAR", None),
+    )
+    raw = repr((
+        user.id,
+        account.id if account is not None else "all",
+        today.isoformat(),
+        raw_days,
+        basis,
+        include_real,
+        acct_sig,
+        hold_sig,
+        liab_sig,
+        led_sig,
+        snap_sig,
+        price_max,
+        fx_max,
+        cpi_sig,
+    ))
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    return f"snapshots:v1:{user.id}:{account.id if account is not None else 'all'}:{digest}"
+
+
 class SnapshotListView(APIView):
     """Completed Tehran-day closes plus today's derived point and trade markers."""
 
@@ -388,6 +438,13 @@ class SnapshotListView(APIView):
         today = tehran_day(now)
         account = _scope(request)
         basis = request.query_params.get("basis") or "nominal_toman"
+        include_real = request.query_params.get("include_real") == "1"
+        cache_key = _snapshots_cache_key(request.user, account, today, raw_days, basis, include_real)
+        cached_payload = cache.get(cache_key)
+        if cached_payload is not None:
+            resp = Response(cached_payload)
+            resp["X-Cache"] = "HIT"
+            return resp
         snapshots = Snapshot.objects.filter(user=request.user, day__lt=today)
         if not show_all:
             snapshots = snapshots.filter(day__gte=today - timedelta(days=days - 1))
@@ -550,6 +607,7 @@ class SnapshotListView(APIView):
             # used to be a second full request -- a fresh live valuation and
             # the hidden-holdings replay again -- for a per-day CPI division.
             payload["real"] = real
+        cache.set(cache_key, payload, SNAPSHOT_CACHE_TTL)
         return Response(payload)
 
 

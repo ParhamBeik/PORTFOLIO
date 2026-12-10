@@ -2,8 +2,11 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App.jsx";
 import MobileRuntime from "./MobileRuntime.jsx";
+import { initTheme } from "./theme.js";
 import "./index.css";
 import * as Sentry from "@sentry/react";
+
+initTheme();
 
 if (import.meta.env.VITE_SENTRY_DSN) {
   Sentry.init({

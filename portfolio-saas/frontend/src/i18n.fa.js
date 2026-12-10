@@ -942,4 +942,7 @@ export default {
   "Research & disclosures": "پژوهش و افشاها",
   "AI research": "پژوهش هوشمند",
   "Research section": "بخش پژوهش",
+  "Theme": "پوسته",
+  "Switch to light mode": "حالت روشن",
+  "Switch to dark mode": "حالت تاریک",
 };

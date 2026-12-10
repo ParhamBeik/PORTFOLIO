@@ -279,6 +279,18 @@ def source_for(endpoint):
     return endpoint_registry.source_for(_ENDPOINT_REGISTRY_KEY.get(endpoint, ""))
 
 
+_BRSAPI_ARCHIVE_ENDPOINTS = frozenset({
+    ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED,
+    ArchiveFetchState.Endpoint.STOCK_HISTORY_ADJUSTED,
+    ArchiveFetchState.Endpoint.STOCK_CANDLE_UNADJUSTED,
+    ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED,
+    ArchiveFetchState.Endpoint.STOCK_TRANSACTION_TICKS,
+    ArchiveFetchState.Endpoint.SHAREHOLDER_RECORDS,
+    ArchiveFetchState.Endpoint.CODAL_ANNOUNCEMENTS,
+    ArchiveFetchState.Endpoint.ETF_NAV_DAILY,
+})
+
+
 def disabled_endpoints():
     """Endpoints no state may be claimed or created for right now.
 
@@ -290,12 +302,19 @@ def disabled_endpoints():
     """
     from .codal_discovery import promoting
 
+    disabled = set()
+    # When BrsApi is switched off (BRSAPI_ENABLED=0), every archive endpoint
+    # backed by brsapi.ir fails immediately with RetiredEndpointError. Excluding
+    # them here prevents the archive scheduler from claiming and logging
+    # millions of doomed retry runs while keeping TGJU (GOLD_DAILY) active.
+    if not getattr(settings, "BRSAPI_ENABLED", True):
+        disabled.update(_BRSAPI_ARCHIVE_ENDPOINTS)
     # Off when Codal is off, and off when codal.ir itself writes the filing
     # list: BrsApi's list spent ~1,100 AIO requests a day for what the crawl
     # now gets free.
-    if settings.CODAL_ENABLED and not promoting():
-        return frozenset()
-    return frozenset({ArchiveFetchState.Endpoint.CODAL_ANNOUNCEMENTS})
+    if not (settings.CODAL_ENABLED and not promoting()):
+        disabled.add(ArchiveFetchState.Endpoint.CODAL_ANNOUNCEMENTS)
+    return frozenset(disabled)
 
 
 def ensure_archive_states(stock_symbols=None, gold_symbols=None):
@@ -1040,9 +1059,22 @@ def run_archive_state(state_id):
         )
         raise
     except MarketDataFetchError as exc:
-        from .fetchers import TransientMarketDataError
+        from .fetchers import RetiredEndpointError, TransientMarketDataError
         is_transient = isinstance(exc, TransientMarketDataError) or getattr(exc, "status_code", None) == 429
         message = str(exc)
+
+        if isinstance(exc, RetiredEndpointError):
+            state.consecutive_failures = state.consecutive_failures + 1
+            state.last_attempt_at = now
+            state.next_attempt_at = now + timedelta(hours=24)
+            state.last_error = f"{type(exc).__name__}: {exc}"[:500]
+            state.verified_complete = False
+            state.save(update_fields=[
+                "consecutive_failures", "last_attempt_at", "next_attempt_at",
+                "last_error", "verified_complete",
+            ])
+            logger.info("Archive endpoint retired for %s (%s); deferred 24h: %s", state.symbol, state.endpoint, exc)
+            return state
 
         if any(marker in message for marker in _PREREQ_ERROR_MARKERS):
             # Candles / unadj history must land first, so the cadence stays flat

@@ -975,6 +975,9 @@ def run_archive_state(state_id):
     """Process one claimed ArchiveFetchState (HTTP + ingest)."""
 
     initial = ArchiveFetchState.objects.get(pk=state_id)
+    if initial.endpoint in archive.disabled_endpoints():
+        logger.info("Skipping %s (%s): endpoint disabled.", initial.symbol, initial.endpoint)
+        return
     outcome = _ledgered(
         "archive_state",
         endpoint=initial.endpoint,
@@ -1123,6 +1126,8 @@ def archive_tick():
             return
         batch = claim_archive_batch(limit=claim_limit)
         if not batch:
+            if redis_client and not redis_client.set("archive:idle:no_due_states", "1", ex=300, nx=True):
+                return
             outcome.finish(WorkflowRun.Outcome.SKIPPED, metadata={"reason": "no_due_states"})
             return
         group(*(run_archive_state.si(state_id) for state_id in batch)).apply_async()
