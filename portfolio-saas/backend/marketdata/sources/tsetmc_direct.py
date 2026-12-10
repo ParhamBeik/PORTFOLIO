@@ -56,11 +56,11 @@ ENDPOINTS = {
     "trade_last": "/api/Trade/GetTrade/{ins_code}",
     "market_watch": "/api/ClosingPrice/GetMarketWatch",
     "client_type": "/api/ClientType/GetClientType/{ins_code}/1/0",
-    "client_type_history": "/api/ClientType/GetClientTypeHistory/{ins_code}",
     "shareholders": "/api/Shareholder/GetInstrumentShareHolderLast/{ins_code}",
     "share_change": "/api/Instrument/GetInstrumentShareChange/{ins_code}",
 }
 
+CLIENT_TYPE_HISTORY_PATH = "/api/ClientType/GetClientTypeHistory/{ins_code}"
 TRADE_HISTORY_PATH = "/api/Trade/GetTradeHistory/{ins_code}/{date_int}/true"
 
 
@@ -180,7 +180,7 @@ def fetch_share_changes(ins_code):
 
 def fetch_client_type_history(ins_code):
     """Full historical daily real/legal (retail vs institutional) series."""
-    payload = fetch_endpoint("client_type_history", ins_code)
+    payload = _get(CLIENT_TYPE_HISTORY_PATH.format(ins_code=ins_code))
     rows = payload.get("clientType") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         raise SourceResponseError(
