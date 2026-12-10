@@ -136,7 +136,7 @@ def run_factor_scoring_sweep(window_days: int = 365) -> dict:
     }
 
 
-def run_correlation_regime_sweep(top_n: int = 80, window_days: int = 180) -> dict:
+def run_correlation_regime_sweep(top_n: int = 80, window_days: int = 365) -> dict:
     """Compute cross-sectional correlation & eigenvalue regime summary in Redis."""
     from django.db.models import Count
     from marketdata.models import MarketCandle
