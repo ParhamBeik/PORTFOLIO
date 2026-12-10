@@ -83,7 +83,7 @@ fi
 # Old web and worker images must not keep reading or writing columns a
 # migration is about to drop or rename while migrate runs.
 # Keep DB/Redis/MinIO up; the new images start only after migration succeeds.
-"${compose[@]}" stop celery_beat celery_worker_live celery_worker_archive celery_worker_codal backend frontend
+"${compose[@]}" stop celery_beat celery_worker_live celery_worker_archive celery_worker_codal celery_worker_quant backend frontend
 "${compose[@]}" run --rm migrate
 "${compose[@]}" up -d --remove-orphans \
   --scale "celery_worker_archive=${archive_worker_enabled}" \
@@ -98,6 +98,7 @@ fi
 if [[ "${codal_worker_enabled}" == "1" ]]; then
   "${compose[@]}" exec -T celery_worker_codal celery -A config inspect ping
 fi
+"${compose[@]}" exec -T celery_worker_quant celery -A config inspect ping
 
 # Beat is a scheduler, not a worker: `celery inspect ping` does not answer for
 # it, so it was the one service this script never verified -- and it is the one

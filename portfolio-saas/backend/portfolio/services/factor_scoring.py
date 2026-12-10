@@ -12,6 +12,7 @@ from portfolio.services import signals
 from portfolio.services.backtester import TEST_BARS, TRAIN_BARS, TRADING_DAYS_YEAR, _load_candle_returns
 
 FACTOR_CACHE_KEY = "quant:factor_scores:latest"
+CORR_REGIME_CACHE_KEY = "quant:corr_regime:latest"
 
 
 def compute_symbol_factors(returns: pd.Series, market_returns: pd.Series | None = None) -> dict | None:
@@ -46,11 +47,14 @@ def compute_symbol_factors(returns: pd.Series, market_returns: pd.Series | None 
             sym_v = aligned.iloc[:, 0]
             mkt_v = aligned.iloc[:, 1]
             mkt_var = float(mkt_v.var(ddof=1))
-            if mkt_var > 0.0:
+            sym_std = float(sym_v.std(ddof=1))
+            mkt_std = float(mkt_v.std(ddof=1))
+            if mkt_var > 1e-12:
                 beta_126 = float(sym_v.cov(mkt_v) / mkt_var)
-            c = float(sym_v.corr(mkt_v))
-            if math.isfinite(c):
-                corr_126 = c
+            if sym_std > 1e-12 and mkt_std > 1e-12:
+                c = float(sym_v.corr(mkt_v))
+                if math.isfinite(c):
+                    corr_126 = c
 
     return {
         "ret_21d": round(_comp(21), 6),
@@ -117,8 +121,61 @@ def run_factor_scoring_sweep(window_days: int = 365) -> dict:
     rows.sort(key=lambda r: (-r["composite_score"], r["symbol"]))
     payload = {
         "computed_at": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+        "window_days": int(window_days),
         "universe_size": len(rows),
         "rows": rows,
     }
-    cache.set(FACTOR_CACHE_KEY, payload, timeout=3600)
-    return {"scored": len(rows), "top_symbol": rows[0]["symbol"], "top_score": rows[0]["composite_score"]}
+    cache.set(f"quant:factor_scores:{int(window_days)}d", payload, timeout=3600)
+    if int(window_days) == 365:
+        cache.set(FACTOR_CACHE_KEY, payload, timeout=3600)
+    return {
+        "window_days": int(window_days),
+        "scored": len(rows),
+        "top_symbol": rows[0]["symbol"],
+        "top_score": rows[0]["composite_score"],
+    }
+
+
+def run_correlation_regime_sweep(top_n: int = 80, window_days: int = 180) -> dict:
+    """Compute cross-sectional correlation & eigenvalue regime summary in Redis."""
+    from django.db.models import Count
+    from marketdata.models import MarketCandle
+
+    min_obs = TRAIN_BARS + TEST_BARS
+    symbols = list(
+        MarketCandle.objects.filter(timeframe=MarketCandle.ADJUSTED, close_price__gt=0)
+        .values("symbol")
+        .annotate(n=Count("id"))
+        .filter(n__gte=min_obs)
+        .order_by("-n", "symbol")
+        .values_list("symbol", flat=True)[:top_n]
+    )
+    if len(symbols) < 5:
+        return {"symbols": len(symbols), "reason": "insufficient_universe"}
+
+    series_map = _load_candle_returns(symbols, window_days)
+    if len(series_map) < 5:
+        return {"symbols": len(series_map), "reason": "insufficient_series"}
+
+    panel = pd.DataFrame(series_map).sort_index().fillna(0.0)
+    stds = panel.std(ddof=1)
+    valid_cols = [c for c in panel.columns if float(stds.get(c, 0.0)) > 1e-12]
+    if len(valid_cols) < 5:
+        return {"symbols": len(valid_cols), "reason": "zero_variance"}
+
+    corr = panel[valid_cols].corr().fillna(0.0).to_numpy(dtype=float)
+    n = corr.shape[0]
+    off_diag = corr[~np.eye(n, dtype=bool)]
+    avg_corr = float(np.mean(off_diag)) if off_diag.size else 0.0
+    eigvals = np.linalg.eigvalsh(corr)
+    max_eig_share = float(eigvals[-1] / n) if n > 0 else 0.0
+
+    summary = {
+        "computed_at": dt.datetime.now(tz=dt.timezone.utc).isoformat(),
+        "window_days": int(window_days),
+        "symbols_count": int(n),
+        "avg_pairwise_corr": round(avg_corr, 4),
+        "absorption_ratio_pc1": round(max_eig_share, 4),
+    }
+    cache.set(CORR_REGIME_CACHE_KEY, summary, timeout=3600)
+    return summary

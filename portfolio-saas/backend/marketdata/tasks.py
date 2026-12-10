@@ -1984,16 +1984,17 @@ def run_backtest_chunk(symbols: list[str], window_days: int) -> dict:
 
 @shared_task(ignore_result=True)
 def backtest_universe_sweep() -> dict:
-    """Dispatch bounded walk-forward backtest chunks onto the archive queue."""
+    """Dispatch bounded walk-forward backtest chunks onto the dedicated quant queue."""
     from django.core.cache import cache
     from django.db.models import Count
     from marketdata.models import MarketCandle
     from portfolio.services.backtester import TEST_BARS, TRAIN_BARS
     from portfolio.services.returns import daily_returns_matrix
 
-    limit, depth = _queue_slots("archive", 12)
+    limit, depth = _queue_slots("quant", 12)
     if not limit:
-        return {"dispatched": 0, "reason": "archive_queue_full", "depth": depth}
+        return {"dispatched": 0, "reason": "quant_queue_full", "depth": depth}
+    batch_limit = min(limit, 6)
 
     min_obs = TRAIN_BARS + TEST_BARS
     tse_symbols = list(
@@ -2013,7 +2014,7 @@ def backtest_universe_sweep() -> dict:
     if not symbols:
         return {"dispatched": 0, "reason": "empty_universe"}
 
-    windows = (180, 365, 730)
+    windows = (90, 180, 365, 730)
     chunk_size = 40
     pairs = [
         (symbols[i:i + chunk_size], win)
@@ -2025,7 +2026,7 @@ def backtest_universe_sweep() -> dict:
 
     cursor = int(cache.get("backtest_sweep:cursor") or 0) % len(pairs)
     dispatched = 0
-    for offset in range(min(limit, len(pairs))):
+    for offset in range(min(batch_limit, len(pairs))):
         chunk_syms, win = pairs[(cursor + offset) % len(pairs)]
         run_backtest_chunk.delay(chunk_syms, win)
         dispatched += 1
@@ -2035,10 +2036,21 @@ def backtest_universe_sweep() -> dict:
 
 @shared_task(ignore_result=True)
 def factor_scoring_sweep() -> dict:
-    """Compute cross-sectional factor scores & market betas across all TSE symbols."""
+    """Compute multi-horizon cross-sectional factor scores & market betas across TSE."""
     from portfolio.services.factor_scoring import run_factor_scoring_sweep
 
-    return run_factor_scoring_sweep(window_days=365)
+    results = {}
+    for win in (90, 180, 365):
+        results[str(win)] = run_factor_scoring_sweep(window_days=win)
+    return results
+
+
+@shared_task(ignore_result=True)
+def portfolio_frontier_correlation_sweep() -> dict:
+    """Compute pairwise correlation & PC1 absorption regime metrics in Redis."""
+    from portfolio.services.factor_scoring import run_correlation_regime_sweep
+
+    return run_correlation_regime_sweep(top_n=80, window_days=180)
 
 
 @shared_task(ignore_result=True)
