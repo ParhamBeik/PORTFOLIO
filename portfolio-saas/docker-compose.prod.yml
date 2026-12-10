@@ -211,7 +211,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "2"
+          cpus: "2.5"
           memory: 3584m   # was 6g: db+workers exceeded 7.8 GiB host RAM and swapped
 
   redis:
@@ -451,6 +451,39 @@ services:
       resources:
         limits:
           memory: 1536m
+
+  # Dedicated low-priority quant compute lane (walk-forward backtests, multi-horizon
+  # factor scoring, correlation/regime matrices). Isolated from live & archive I/O.
+  celery_worker_quant:
+    build: ./backend
+    image: portfolio-saas-backend:latest
+    restart: unless-stopped
+    logging: *logging
+    entrypoint: []
+    depends_on:
+      backend:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      broker:
+        condition: service_healthy
+    environment: *backend-env
+    command: nice -n 10 celery -A config worker -l info --concurrency=2 -Q quant -n quant@%h --max-memory-per-child=380000 --max-tasks-per-child=50
+    ulimits: *no-core
+    cpu_shares: 64
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A config inspect ping -d quant@$$HOSTNAME"]
+      interval: 60s
+      timeout: 15s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.8"
+          memory: 900m
 
   celery_beat:
     build: ./backend

@@ -70,7 +70,10 @@ app.conf.update(
         "marketdata.tasks.codal_history_backfill_tick": {"queue": "codal"},
         "marketdata.tasks.queue_codal_extractions": {"queue": "live"},
         "marketdata.tasks.reparse_codal_artifacts_tick": {"queue": "live"},
-        "marketdata.tasks.backtest_universe_sweep": {"queue": "live"},
+        "marketdata.tasks.backtest_universe_sweep": {"queue": "quant"},
+        "marketdata.tasks.run_backtest_chunk": {"queue": "quant"},
+        "marketdata.tasks.factor_scoring_sweep": {"queue": "quant"},
+        "marketdata.tasks.portfolio_frontier_correlation_sweep": {"queue": "quant"},
         "marketdata.tasks.codal_discovery_tick": {"queue": "live"},
         "marketdata.tasks.*": {"queue": "archive"},
         "portfolio.tasks.*": {"queue": "live"},
@@ -237,12 +240,16 @@ app.conf.beat_schedule = {
         "task": "marketdata.tasks.warm_hot_caches",
         "schedule": 300.0,
     },
-    "backtest-universe-sweep-every-3-minutes": {
+    "backtest-universe-sweep-every-2-minutes": {
         "task": "marketdata.tasks.backtest_universe_sweep",
-        "schedule": 180.0,
+        "schedule": 120.0,
     },
-    "factor-scoring-sweep-every-10-minutes": {
+    "factor-scoring-sweep-every-5-minutes": {
         "task": "marketdata.tasks.factor_scoring_sweep",
+        "schedule": 300.0,
+    },
+    "portfolio-frontier-correlation-sweep-10m": {
+        "task": "marketdata.tasks.portfolio_frontier_correlation_sweep",
         "schedule": 600.0,
     },
     "prune-superseded-codal-and-runs-6h": {

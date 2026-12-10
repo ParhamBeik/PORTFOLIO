@@ -45,6 +45,59 @@ def _dual_trend_rsi_signal(prices: pd.Series, params: dict) -> pd.Series:
     return pos.shift(1).fillna(0.0)
 
 
+def _bollinger_reversion_signal(prices: pd.Series, params: dict) -> pd.Series:
+    win = int(params["window"])
+    k = float(params["std"])
+    mid = prices.rolling(win, min_periods=win).mean()
+    sd = prices.rolling(win, min_periods=win).std(ddof=0)
+    lower = mid - k * sd
+    upper = mid + k * sd
+    sig = pd.Series(np.nan, index=prices.index, dtype=float)
+    sig[prices < lower] = 1.0
+    sig[prices > upper] = 0.0
+    return sig.ffill().fillna(0.0).shift(1).fillna(0.0)
+
+
+def _donchian_breakout_signal(prices: pd.Series, params: dict) -> pd.Series:
+    entry = int(params["entry"])
+    exit_w = int(params["exit"])
+    hi = prices.rolling(entry, min_periods=entry).max().shift(1)
+    lo = prices.rolling(exit_w, min_periods=exit_w).min().shift(1)
+    sig = pd.Series(np.nan, index=prices.index, dtype=float)
+    sig[prices > hi] = 1.0
+    sig[prices < lo] = 0.0
+    return sig.ffill().fillna(0.0).shift(1).fillna(0.0)
+
+
+def _vol_target_momentum_signal(prices: pd.Series, params: dict) -> pd.Series:
+    lb = int(params["lookback"])
+    mom = prices.pct_change(lb)
+    rets = prices.pct_change()
+    vol = rets.rolling(20, min_periods=20).std(ddof=0) * math.sqrt(TRADING_DAYS_YEAR)
+    target = float(params["target_vol"])
+    weight = (target / vol.replace(0.0, np.nan)).clip(lower=0.0, upper=1.0).fillna(0.0)
+    pos = np.where(mom > 0.0, weight, 0.0)
+    return pd.Series(pos, index=prices.index, dtype=float).shift(1).fillna(0.0)
+
+
+def _kama_trend_signal(prices: pd.Series, params: dict) -> pd.Series:
+    er_win = int(params["er_window"])
+    fast_sc = 2.0 / (int(params["fast"]) + 1.0)
+    slow_sc = 2.0 / (int(params["slow"]) + 1.0)
+    change = prices.diff(er_win).abs()
+    volatility = prices.diff().abs().rolling(er_win, min_periods=er_win).sum()
+    er = (change / volatility.replace(0.0, np.nan)).clip(0.0, 1.0).fillna(0.0)
+    sc = (er * (fast_sc - slow_sc) + slow_sc) ** 2
+    vals = prices.to_numpy(dtype=float)
+    sc_vals = sc.to_numpy(dtype=float)
+    kama = np.copy(vals)
+    for i in range(1, len(vals)):
+        if math.isfinite(vals[i]) and math.isfinite(kama[i - 1]):
+            kama[i] = kama[i - 1] + sc_vals[i] * (vals[i] - kama[i - 1])
+    kama_s = pd.Series(kama, index=prices.index)
+    return (prices > kama_s).astype(float).shift(1).fillna(0.0)
+
+
 STRATEGIES: dict[str, tuple[callable, list[dict]]] = {
     "ma_crossover_wf": (
         _ma_signal,
@@ -77,6 +130,38 @@ STRATEGIES: dict[str, tuple[callable, list[dict]]] = {
             {"oversold": 35},
             {"oversold": 45},
             {"oversold": 55},
+        ],
+    ),
+    "bollinger_reversion_wf": (
+        _bollinger_reversion_signal,
+        [
+            {"window": 14, "std": 1.5},
+            {"window": 20, "std": 2.0},
+            {"window": 20, "std": 2.5},
+        ],
+    ),
+    "donchian_breakout_wf": (
+        _donchian_breakout_signal,
+        [
+            {"entry": 20, "exit": 10},
+            {"entry": 40, "exit": 20},
+            {"entry": 55, "exit": 20},
+        ],
+    ),
+    "vol_target_momentum_wf": (
+        _vol_target_momentum_signal,
+        [
+            {"lookback": 20, "target_vol": 0.25},
+            {"lookback": 60, "target_vol": 0.25},
+            {"lookback": 120, "target_vol": 0.30},
+        ],
+    ),
+    "kama_trend_wf": (
+        _kama_trend_signal,
+        [
+            {"er_window": 10, "fast": 2, "slow": 30},
+            {"er_window": 20, "fast": 2, "slow": 30},
+            {"er_window": 20, "fast": 4, "slow": 45},
         ],
     ),
 }

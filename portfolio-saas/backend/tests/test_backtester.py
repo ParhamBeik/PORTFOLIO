@@ -19,7 +19,7 @@ def _synthetic_returns(n: int = 240, seed: int = 7) -> pd.Series:
     return pd.Series(vals, index=idx)
 
 
-def test_evaluate_series_returns_all_four_strategies():
+def test_evaluate_series_returns_all_eight_strategies():
     rets = _synthetic_returns(240)
     out = backtester.evaluate_series(rets)
     names = [r["strategy_name"] for r in out]
@@ -28,6 +28,10 @@ def test_evaluate_series_returns_all_four_strategies():
         "rsi_mean_reversion_wf",
         "macd_momentum_wf",
         "dual_trend_rsi_wf",
+        "bollinger_reversion_wf",
+        "donchian_breakout_wf",
+        "vol_target_momentum_wf",
+        "kama_trend_wf",
     ]
     for row in out:
         assert row["observations"] == 240 - backtester.TRAIN_BARS
@@ -64,9 +68,9 @@ def test_run_backtest_batch_upserts_idempotently():
         n1 = backtester.run_backtest_batch(["AAA", "BBB"], 365)
         n2 = backtester.run_backtest_batch(["AAA", "BBB"], 365)
 
-    assert n1 == 8
-    assert n2 == 8
-    assert StrategyBacktestSnapshot.objects.count() == 8
+    assert n1 == 16
+    assert n2 == 16
+    assert StrategyBacktestSnapshot.objects.count() == 16
 
 
 def test_reparse_codal_artifacts_tick_skips_when_disabled(settings):
@@ -120,11 +124,11 @@ def test_run_backtest_batch_loads_candle_returns_and_tags_integrity():
     MarketCandle.objects.bulk_create(candles)
 
     written = backtester.run_backtest_batch(["FSL", "FAIL"], 730)
-    assert written == 8
+    assert written == 16
     fsl_rows = StrategyBacktestSnapshot.objects.filter(symbol="FSL")
     fail_rows = StrategyBacktestSnapshot.objects.filter(symbol="FAIL")
-    assert fsl_rows.count() == 4
-    assert fail_rows.count() == 4
+    assert fsl_rows.count() == 8
+    assert fail_rows.count() == 8
     assert all(r.passes_integrity is True for r in fsl_rows)
     assert all(r.passes_integrity is False for r in fail_rows)
 
