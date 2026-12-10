@@ -124,10 +124,10 @@ function MarketClocks({ data }) {
 function HeroRow({ state, basis: selected }) {
   const t = useT();
   return (
-    // Reserved so nothing below it moves when the totals replace the spinner:
+    // Reserved so nothing below it moves when the totals replace the skeleton:
     // the hero is the first thing on the page.
-    <div className="min-h-[112px]">
-      <Async {...state} testId="dashboard-hero">
+    <section className="hero-bento min-h-[144px] rounded-2xl p-5 sm:p-6">
+      <Async {...state} testId="dashboard-hero" shape="hero">
       {(data) => {
         // The basis the NUMBERS were fetched with, not the one the picker shows.
         // `useApi` keeps the previous payload on screen while the next loads, so
@@ -147,37 +147,46 @@ function HeroRow({ state, basis: selected }) {
         const noRate = selected !== "nominal_toman" && basis === "nominal_toman";
         const cash = Number(data.cash_tomans);
         return (
-          // One number, then one quiet line of context. The "Valued in" tile
-          // that used to sit beside it repeated the header's basis switch.
-          <div data-testid="dashboard-hero">
+          <div data-testid="dashboard-hero" className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+              <span className="font-semibold uppercase tracking-wider text-muted">{t("Net worth")}</span>
+              <MarketClocks data={data} />
+            </div>
             <div data-testid="dashboard-total">
-              <div className="text-xs font-medium text-muted">{t("Net worth")}</div>
-              <div className="tabular mt-1 text-4xl font-semibold tracking-tight sm:text-5xl">
+              <div className="tabular text-4xl font-semibold tracking-tight text-text sm:text-5xl">
                 {money(Number(data.total), basis)}
               </div>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
               {showUsd && (
-                <span className="tabular" data-testid="dashboard-usd">≈ ${num(Number(data.total_usd))}</span>
+                <span
+                  className="tabular inline-flex items-center rounded-full border border-border bg-panel-2 px-3 py-0.5 text-sm font-medium text-text"
+                  data-testid="dashboard-usd"
+                >
+                  ≈ ${num(Number(data.total_usd))}
+                </span>
               )}
               {basis === "real_toman" ? (
-                <span>{REAL_BASIS_NOTE}</span>
+                <span className="inline-flex items-center rounded-full border border-border bg-panel-2 px-3 py-0.5 text-xs text-muted">
+                  {REAL_BASIS_NOTE}
+                </span>
               ) : cash > 0 ? (
                 // Cash is part of the total but has no holding row.
-                <span className="tabular">{money(cash, basis)} {t("cash")}</span>
+                <span className="tabular inline-flex items-center rounded-full border border-border bg-panel-2 px-3 py-0.5 text-xs font-medium text-muted">
+                  {money(cash, basis)} {t("cash")}
+                </span>
               ) : null}
               {noRate && (
                 <span className="text-[var(--c-warn-text)]" data-testid="dashboard-basis-fallback">
                   {t("No USD rate right now — showing Toman")}
                 </span>
               )}
-              <MarketClocks data={data} />
             </div>
           </div>
         );
       }}
       </Async>
-    </div>
+    </section>
   );
 }
 
@@ -350,7 +359,7 @@ function TrendCard({ activeId, basis }) {
           estimated-points note under it, and reserving only the chart let the
           card grow by ~170px when the data landed — which was the dashboard's
           entire measured layout shift. Floors the transient states only. */}
-      <Async {...trendState} testId="dashboard-trend-body" empty="No history yet." minHeight={430}>
+      <Async {...trendState} testId="dashboard-trend-body" empty="No history yet." minHeight={430} shape="chart">
         {(data) => {
           if (mode === "benchmarks") {
             const bench = data;
@@ -488,7 +497,7 @@ function AllocationCard({ state }) {
   return (
     <Card title="Allocation" testId="dashboard-allocation">
       {/* Loaded body measures 382px: the 260px donut plus its legend column. */}
-      <Async {...state} testId="dashboard-allocation-body" empty="No priced holdings yet." minHeight={385}>
+      <Async {...state} testId="dashboard-allocation-body" empty="No priced holdings yet." minHeight={385} shape="chart">
         {(data) => {
           // Cash is part of the hero total, so it is part of the split (see
           // `allocationByClass`).
@@ -743,7 +752,7 @@ function HoldingsCard({ activeId, valuationState, performanceState, portfolio, a
 
   return (
     <Card title="Holdings" testId="dashboard-holdings" actions={cardActions} info={<PricingGlossary />}>
-      <Async {...valuationState} testId="dashboard-holdings-body">
+      <Async {...valuationState} testId="dashboard-holdings-body" shape="table">
         {(data) => {
           const rowBasis = data.basis || portfolio.basis;
           const visible = data.items || [];
@@ -761,9 +770,16 @@ function HoldingsCard({ activeId, valuationState, performanceState, portfolio, a
               key: "asset",
               header: "Asset",
               render: (r) => (
-                <bdi title={[r.name_fa || r.asset, r.class ? humanize(r.class) : ""].filter(Boolean).join(" · ")}>
-                  {holdingLabel(r)}
-                </bdi>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <bdi className="font-medium text-text" title={[r.name_fa || r.asset, r.class ? humanize(r.class) : ""].filter(Boolean).join(" · ")}>
+                    {holdingLabel(r)}
+                  </bdi>
+                  {r.class && (
+                    <span className="hidden sm:inline-flex rounded-md border border-border bg-panel-2 px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                      {t(humanize(r.class))}
+                    </span>
+                  )}
+                </div>
               ),
             },
             {
@@ -787,7 +803,18 @@ function HoldingsCard({ activeId, valuationState, performanceState, portfolio, a
               key: "weight",
               header: "Weight",
               align: "right",
-              render: (r) => (r.is_hidden ? "—" : pctShare(Number(r.value) / weightBase)),
+              render: (r) => {
+                if (r.is_hidden) return "—";
+                const share = Math.max(0, Math.min(1, Number(r.value) / weightBase || 0));
+                return (
+                  <div className="inline-flex items-center justify-end gap-2">
+                    <span className="weight-bar hidden sm:inline-flex" aria-hidden="true">
+                      <span className="weight-bar-fill" style={{ width: `${Math.round(share * 100)}%` }} />
+                    </span>
+                    <span className="tabular">{pctShare(share)}</span>
+                  </div>
+                );
+              },
             },
             {
               key: "status",

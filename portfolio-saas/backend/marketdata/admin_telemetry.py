@@ -268,9 +268,23 @@ def get_database_bytes():
         return 0
 
 
-def admin_model_inventory():
+ADMIN_INVENTORY_CACHE_KEY = "admin_model_inventory_diagnostics"
+
+
+def admin_model_inventory(refresh=False):
     """One cached, read-only index of every Django-admin table for Operations."""
+    if not refresh:
+        cached = cache.get(ADMIN_INVENTORY_CACHE_KEY)
+        if cached is not None:
+            return cached
+
     hypertables = _hypertables()
+    cached_table_bytes = get_cached_table_bytes()
+    table_bytes_by_db_table = {
+        model._meta.db_table: cached_table_bytes[key]
+        for key, (_label, model) in DATABASE_MODELS.items()
+        if key in cached_table_bytes
+    }
     rows = []
     with connection.cursor() as cursor:
         for model in admin.site._registry:
@@ -284,11 +298,17 @@ def admin_model_inventory():
                 continue
             count, size = result
             if table in hypertables:
-                cursor.execute(
-                    "SELECT approximate_row_count(%s), hypertable_size(%s)",
-                    [table, table],
-                )
-                count, size = cursor.fetchone()
+                known_size = table_bytes_by_db_table.get(table)
+                if known_size is not None:
+                    cursor.execute("SELECT approximate_row_count(%s)", [table])
+                    count = cursor.fetchone()[0]
+                    size = known_size
+                else:
+                    cursor.execute(
+                        "SELECT approximate_row_count(%s), hypertable_size(%s)",
+                        [table, table],
+                    )
+                    count, size = cursor.fetchone()
             rows.append({
                 "app": model._meta.app_label,
                 "model": model._meta.verbose_name_plural.title(),
@@ -297,7 +317,11 @@ def admin_model_inventory():
                 "bytes": int(size) if size is not None else None,
                 "admin_path": f"/admin/{model._meta.app_label}/{model._meta.model_name}/",
             })
-    return sorted(rows, key=lambda row: (row["app"], row["model"]))
+    result_rows = sorted(rows, key=lambda row: (row["app"], row["model"]))
+    # Matches get_cached_table_bytes(): hypertable_size() walks every chunk (~3.4s
+    # mean on prod) and does not meaningfully change inside an hour.
+    cache.set(ADMIN_INVENTORY_CACHE_KEY, result_rows, TABLE_BYTES_CACHE_TTL)
+    return result_rows
 
 
 def _codal_volume_bytes():

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import AccountMenu from "./AccountMenu.jsx";
 import LanguageToggle from "./LanguageToggle.jsx";
+import ThemeToggle from "./ThemeToggle.jsx";
 import Logo from "./Logo.jsx";
 import { usePortfolio } from "./PortfolioContext.jsx";
 import { useT } from "../i18n.js";
@@ -37,6 +38,17 @@ function MenuIcon({ open }) {
   );
 }
 
+const PREFETCH_ROUTES = {
+  "/activity": () => import("../pages/Consolidated.jsx"),
+  "/research": () => import("../pages/Consolidated.jsx"),
+  "/compare": () => import("../pages/Consolidated.jsx"),
+  "/ops": () => import("../pages/Ops.jsx"),
+};
+
+function prefetchRoute(to) {
+  PREFETCH_ROUTES[to]?.().catch(() => {});
+}
+
 function NavItem({ to, end, testId, children, onClick }) {
   const t = useT();
   return (
@@ -45,6 +57,8 @@ function NavItem({ to, end, testId, children, onClick }) {
       end={end}
       data-testid={testId}
       onClick={onClick}
+      onMouseEnter={() => prefetchRoute(to)}
+      onFocus={() => prefetchRoute(to)}
       className={({ isActive }) => `app-nav-link${isActive ? " is-active" : ""}`}
     >
       {t(children)}
@@ -152,9 +166,15 @@ function NavDrawer({ open, onClose, user, onLogout, onUserChange }) {
             <NavLinks admin={user?.role === "admin"} suffix="-mobile" onNavigate={onClose} />
           </nav>
 
-          <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
-            <span className="text-sm text-muted">{t("Language")}</span>
-            <LanguageToggle />
+          <div className="mt-4 space-y-3 border-t border-border pt-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted">{t("Theme")}</span>
+              <ThemeToggle />
+            </div>
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-muted">{t("Language")}</span>
+              <LanguageToggle />
+            </div>
           </div>
 
           {/* Account settings that only exist above the md breakpoint are
@@ -362,7 +382,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
         {t("Skip to content")}
       </a>
 
-      <header className="app-header sticky top-0 z-20 border-b border-border bg-panel/95 backdrop-blur-md">
+      <header className="app-header sticky top-0 z-20 border-b border-border">
         <div className="flex min-h-[3.5rem] items-center gap-x-3 px-4 sm:gap-x-4 py-2 lg:min-h-[4.25rem] lg:gap-x-5 lg:gap-y-3 lg:px-6 lg:py-3">
           <NavLink
             to="/"
@@ -434,12 +454,22 @@ export default function Shell({ user, onLogout, onUserChange }) {
             <NavLinks admin={user?.role === "admin"} />
           </nav>
 
-          <div className="order-3 ml-auto flex shrink-0 items-center gap-2 sm:gap-3 lg:order-4 lg:ml-0">
+          <div className="order-3 ml-auto flex shrink-0 items-center gap-2 sm:gap-2.5 lg:order-4 lg:ml-0">
+            <NavLink
+              to="/activity?add=trade"
+              data-testid="header-add-trade"
+              onMouseEnter={() => prefetchRoute("/activity")}
+              className="hidden xl:inline-flex min-h-9 items-center gap-1 rounded-lg bg-[var(--c-accent-fill)] px-3 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+            >
+              <span aria-hidden="true">+</span>
+              <span>{t("Add")}</span>
+            </NavLink>
             {/* Log out lives INSIDE this menu, next to the rest of the account
                 actions it belongs with — it was the only one that had a home.
-                The language switch is a once-ever setting: below lg it lives
-                in the drawer rather than taking header width from the scope. */}
-            <div className="hidden lg:block">
+                The language & theme switches are low-frequency controls: below
+                lg they live in the drawer rather than taking header width. */}
+            <div className="hidden items-center gap-1.5 lg:flex">
+              <ThemeToggle />
               <LanguageToggle />
             </div>
             <AccountMenu user={user} onLogout={onLogout} onUserChange={onUserChange} />

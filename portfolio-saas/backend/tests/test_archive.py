@@ -2769,3 +2769,24 @@ def test_other_reserve_is_released_after_morning_maintenance(settings):
     assert other_reserve_remaining(
         TSETMC, row, now=datetime.datetime(2026, 9, 10, 10, 0, tzinfo=tehran)
     ) == 0
+
+
+def test_brsapi_disabled_stops_claiming_brsapi_endpoints_but_keeps_tgju_gold(settings):
+    """BRSAPI_ENABLED=0 disables all BrsApi archive endpoints while leaving TGJU active."""
+    from marketdata.archive import claim_archive_batch, disabled_endpoints
+
+    settings.BRSAPI_ENABLED = False
+    disabled = disabled_endpoints()
+    assert ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED in disabled
+    assert ArchiveFetchState.Endpoint.STOCK_TRANSACTION_TICKS in disabled
+    assert ArchiveFetchState.Endpoint.GOLD_DAILY not in disabled
+
+    stock_state = ArchiveFetchState.objects.create(
+        endpoint=ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED, symbol="KAMA",
+    )
+    gold_state = ArchiveFetchState.objects.create(
+        endpoint=ArchiveFetchState.Endpoint.GOLD_DAILY, symbol="IR_GOLD_18K",
+    )
+    claimed = set(claim_archive_batch(limit=50))
+    assert stock_state.pk not in claimed
+    assert gold_state.pk in claimed

@@ -1168,6 +1168,8 @@ def archive_tick():
             return
         batch = claim_archive_batch(limit=claim_limit)
         if not batch:
+            if redis_client and not redis_client.set("archive:idle:no_due_states", "1", ex=300, nx=True):
+                return
             outcome.finish(WorkflowRun.Outcome.SKIPPED, metadata={"reason": "no_due_states"})
             return
         group(*(run_archive_state.si(state_id) for state_id in batch)).apply_async()
