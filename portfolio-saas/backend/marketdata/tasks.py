@@ -975,9 +975,6 @@ def run_archive_state(state_id):
     """Process one claimed ArchiveFetchState (HTTP + ingest)."""
 
     initial = ArchiveFetchState.objects.get(pk=state_id)
-    if initial.endpoint in archive.disabled_endpoints():
-        logger.info("Skipping %s (%s): endpoint disabled.", initial.symbol, initial.endpoint)
-        return
     outcome = _ledgered(
         "archive_state",
         endpoint=initial.endpoint,
