@@ -2016,7 +2016,7 @@ def backtest_universe_sweep() -> dict:
     if not symbols:
         return {"dispatched": 0, "reason": "empty_universe"}
 
-    windows = (90, 180, 365, 730)
+    windows = (365, 730, 1095)
     chunk_size = 40
     pairs = [
         (symbols[i:i + chunk_size], win)
@@ -2042,7 +2042,7 @@ def factor_scoring_sweep() -> dict:
     from portfolio.services.factor_scoring import run_factor_scoring_sweep
 
     results = {}
-    for win in (90, 180, 365):
+    for win in (365, 730, 1095):
         results[str(win)] = run_factor_scoring_sweep(window_days=win)
     return results
 
@@ -2052,7 +2052,7 @@ def portfolio_frontier_correlation_sweep() -> dict:
     """Compute pairwise correlation & PC1 absorption regime metrics in Redis."""
     from portfolio.services.factor_scoring import run_correlation_regime_sweep
 
-    return run_correlation_regime_sweep(top_n=80, window_days=180)
+    return run_correlation_regime_sweep(top_n=80, window_days=365)
 
 
 @shared_task(ignore_result=True)
