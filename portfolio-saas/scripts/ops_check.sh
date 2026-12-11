@@ -25,13 +25,23 @@ disk_used="$(df -P "${project_dir}" | awk 'NR==2 {gsub("%","",$5); print $5}')"
 # assertion, and names the service that is actually down instead of saying
 # "container health check failed" about all eight.
 expected_services=(db redis broker minio backend celery_worker_live celery_beat frontend)
+throttle_state_file="${THROTTLE_STATE_FILE:-/run/vps-throttle.state}"
+throttle_state=""
+if [[ -f "${throttle_state_file}" ]]; then
+  read -r throttle_state _ < "${throttle_state_file}" || true
+fi
 archive_worker_enabled="$(awk -F= '$1=="ARCHIVE_WORKER_ENABLED"{print $2; exit}' "${env_file}")"
 codal_worker_enabled="$(awk -F= '$1=="CODAL_WORKER_ENABLED"{print $2; exit}' "${env_file}")"
-if [[ "${archive_worker_enabled:-1}" == "1" ]]; then
-  expected_services+=(celery_worker_archive)
-fi
-if [[ "${codal_worker_enabled:-1}" == "1" ]]; then
-  expected_services+=(celery_worker_codal)
+# Tier-3 workers intentionally stopped by the host resource guard during a
+# memory/disk emergency should not fire false container-down alerts; core
+# services and the disk-usage check above still alert unconditionally.
+if [[ "${throttle_state}" != "STOPPED" ]]; then
+  if [[ "${archive_worker_enabled:-1}" == "1" ]]; then
+    expected_services+=(celery_worker_archive)
+  fi
+  if [[ "${codal_worker_enabled:-1}" == "1" ]]; then
+    expected_services+=(celery_worker_codal)
+  fi
 fi
 running_services="$("${compose[@]}" ps --status running --services 2>/dev/null || true)"
 for service in "${expected_services[@]}"; do
