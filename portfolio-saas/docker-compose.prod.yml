@@ -470,7 +470,7 @@ services:
       broker:
         condition: service_healthy
     environment: *backend-env
-    command: nice -n 10 celery -A config worker -l info --concurrency=2 -Q quant -n quant@%h --max-memory-per-child=380000 --max-tasks-per-child=50
+    command: nice -n 10 celery -A config worker -l info --concurrency=3 -Q quant -n quant@%h --max-memory-per-child=360000 --max-tasks-per-child=50
     ulimits: *no-core
     cpu_shares: 64
     healthcheck:
@@ -482,8 +482,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "1.8"
-          memory: 900m
+          cpus: "2.2"
+          memory: 1100m
 
   celery_beat:
     build: ./backend

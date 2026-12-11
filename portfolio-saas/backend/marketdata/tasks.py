@@ -1993,10 +1993,10 @@ def backtest_universe_sweep() -> dict:
     from portfolio.services.backtester import TEST_BARS, TRAIN_BARS
     from portfolio.services.returns import daily_returns_matrix
 
-    limit, depth = _queue_slots("quant", 12)
+    limit, depth = _queue_slots("quant", 18)
     if not limit:
         return {"dispatched": 0, "reason": "quant_queue_full", "depth": depth}
-    batch_limit = min(limit, 6)
+    batch_limit = min(limit, 10)
 
     min_obs = TRAIN_BARS + TEST_BARS
     tse_symbols = list(
