@@ -242,11 +242,11 @@ app.conf.beat_schedule = {
     },
     "backtest-universe-sweep-every-2-minutes": {
         "task": "marketdata.tasks.backtest_universe_sweep",
-        "schedule": 120.0,
+        "schedule": 60.0,
     },
     "factor-scoring-sweep-every-5-minutes": {
         "task": "marketdata.tasks.factor_scoring_sweep",
-        "schedule": 300.0,
+        "schedule": 180.0,
     },
     "portfolio-frontier-correlation-sweep-10m": {
         "task": "marketdata.tasks.portfolio_frontier_correlation_sweep",
