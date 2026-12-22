@@ -125,6 +125,9 @@ ALERT_TEXT = {
         f"{d.get('ledger_rows', 0)} ledger rows, {d.get('imports', 0)} imports. "
         f"Busiest member: {d.get('top_member_rows', 0)} rows ({d.get('members', 0)} members in all).")),
     "stale-prices": ("Prices frozen", lambda d: f"No new price for {_minutes(d.get('age_seconds'))} while the market is open."),
+    "stock-history-coverage-drop": ("Stock data missing", lambda d: (
+        f"{_num(d.get('recent'))} symbols a day lately, {_num(d.get('baseline'))} before. "
+        f"Newest day stored: {d.get('last_day')}.")),
     "disk-projection": ("Disk filling up", lambda d: (
         f"80% full in ~{d.get('days_to_80pct')} days. "
         f"{_gb(d.get('filesystem_free_bytes'))} free of {_gb(d.get('filesystem_total_bytes'))}, "

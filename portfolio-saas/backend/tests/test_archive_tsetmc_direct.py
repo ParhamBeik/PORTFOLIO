@@ -193,3 +193,45 @@ def test_commodity_snapshot_uses_tgju_when_brsapi_disabled(settings):
     with patch.object(tgju, "live_rows", return_value=sample):
         rows = tasks._market_snapshot_payload("commodity", "commodity", "")
     assert rows == [{"symbol": "IR_GOLD_18K", "price": "45000000", "unit": "ریال"}]
+
+
+@pytest.mark.django_db
+def test_missing_ins_code_is_a_failure_and_keeps_the_stored_counts(settings):
+    """An empty result used to read as "nothing owed" and stamp the state complete."""
+    from marketdata import archive
+
+    settings.TSETMC_DIRECT_ENABLED = True
+    settings.BRSAPI_ENABLED = False
+    state = ArchiveFetchState.objects.create(
+        symbol="بدون‌کد", endpoint=ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED,
+        target_window_days=90, stored_rows=1200, expected_rows=1200,
+    )
+
+    archive.run_archive_state(state.pk)
+
+    state.refresh_from_db()
+    assert not state.verified_complete
+    assert state.consecutive_failures == 1
+    assert "No ins_code" in state.last_error
+    assert state.last_success_at is None
+    assert state.stored_rows == 1200
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("recent_symbols, alerts", [(10, False), (4, True), (0, True)])
+def test_lost_stock_coverage_alerts_even_while_other_prices_flow(recent_symbols, alerts):
+    from marketdata.jalali import days_ago
+    from marketdata.tasks import operational_health_check
+
+    for age, symbols in ((20, 10), (3, recent_symbols)):
+        for i in range(symbols):
+            DailyStockHistory.objects.create(symbol=f"S{i}", date=days_ago(age))
+
+    with patch("config.observability.notify") as notify:
+        operational_health_check()
+
+    fired = {call.args[0]: call.args[1] for call in notify.call_args_list}
+    assert ("stock-history-coverage-drop" in fired) is alerts
+    if alerts:
+        assert fired["stock-history-coverage-drop"]["recent"] == recent_symbols
+        assert fired["stock-history-coverage-drop"]["baseline"] == 10

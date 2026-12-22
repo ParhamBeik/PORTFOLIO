@@ -495,6 +495,32 @@ def _stale_parser_codal_ids(limit, exclude=(), archived_only=False):
     return ids
 
 
+def _daily_history_coverage():
+    """Busiest stock-history day of the last 10, against the 28 before that.
+
+    `stale-prices` asks for the newest price of ANY asset, so gold and crypto kept
+    it quiet while stocks lost half their symbols (2026-12-05) and then all of them
+    (2026-12-16). Peaks rather than the newest day: that one is still filling. Ten
+    days spans the Nowruz closure, so a holiday does not read as an outage.
+    """
+    from django.db.models import Count
+
+    from .jalali import days_ago
+    from .models import DailyStockHistory
+
+    split = days_ago(10)
+    # Count("*"), not "id": the date index alone answers it, without reading rows.
+    counts = list(
+        DailyStockHistory.objects.filter(date__gte=days_ago(38))
+        .order_by().values("date").annotate(n=Count("*")).values_list("date", "n")
+    )
+    return {
+        "recent": max((n for day, n in counts if day >= split), default=0),
+        "baseline": max((n for day, n in counts if day < split), default=0),
+        "last_day": max((day for day, _ in counts), default=None),
+    }
+
+
 @shared_task(ignore_result=True)
 def operational_health_check():
     from redis import Redis
@@ -518,6 +544,10 @@ def operational_health_check():
             alerts.append(("queue-backlog", backlog))
     except Exception:
         logger.exception("Could not inspect Celery queue backlog.")
+
+    coverage = _daily_history_coverage()
+    if coverage["baseline"] and coverage["recent"] < coverage["baseline"] * 0.6:
+        alerts.append(("stock-history-coverage-drop", coverage))
 
     # A gate failure is the warehouse's normal resting state while the archive is
     # still filling -- 1,072 of 1,346 symbols fail it today. Alerting on "any
