@@ -1,5 +1,8 @@
 // English UI string -> Persian. Keep keys exactly as rendered in English.
 export default {
+  "This is an example. The holdings are made up, and nothing here can be changed.": "این یک نمونه است. دارایی‌ها ساختگی‌اند و چیزی را نمی‌توان تغییر داد.",
+  "Leave the example": "خروج از نمونه",
+  "This is an example portfolio, so nothing in it can be changed.": "این یک سبد نمونه است و چیزی در آن قابل تغییر نیست.",
   // Navigation
   Home: "خانه",
   Activity: "فعالیت",

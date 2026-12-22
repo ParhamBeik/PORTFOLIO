@@ -6,7 +6,7 @@
 // every page reads it through `usePortfolio()` to scope its API calls via
 // `?account=`.
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { listAccounts } from "../api.js";
+import { isDemo, listAccounts } from "../api.js";
 
 const PortfolioContext = createContext(null);
 const ACTIVE_KEY = "lattice_active_account";
@@ -17,7 +17,9 @@ export function PortfolioProvider({ children, enabled }) {
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState("");
   const [activeId, setActiveId] = useState(() => {
-    const stored = localStorage.getItem(ACTIVE_KEY);
+    // The example is somebody else's list of portfolios: it neither reads nor
+    // overwrites which one this browser's member was looking at.
+    const stored = isDemo() ? null : localStorage.getItem(ACTIVE_KEY);
     const id = stored ? Number(stored) : null;
     return Number.isFinite(id) ? id : null;
   });
@@ -54,6 +56,7 @@ export function PortfolioProvider({ children, enabled }) {
 
   const setActive = useCallback((id) => {
     setActiveId(id);
+    if (isDemo()) return;
     if (id == null) localStorage.removeItem(ACTIVE_KEY);
     else localStorage.setItem(ACTIVE_KEY, String(id));
   }, []);

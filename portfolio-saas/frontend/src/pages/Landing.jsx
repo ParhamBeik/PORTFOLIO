@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { registrationStatus } from "../api.js";
 import LanguageToggle from "../components/LanguageToggle.jsx";
 import Logo from "../components/Logo.jsx";
 import ThemeToggle from "../components/ThemeToggle.jsx";
-import { Badge, ButtonLink, Card, Delta, Table } from "../components/ui.jsx";
+import { Badge, Button, ButtonLink, Card, Delta, ErrorState, Table } from "../components/ui.jsx";
 import { allocationByClass, jalaliDate, money, pctShare, quantity, signedPct, signedToman, toman } from "../format.js";
 import { useT } from "../i18n.js";
 import { useApi } from "../useApi.js";
@@ -155,10 +156,22 @@ function Trades() {
  * says nothing about it rather than show a button that may fail. The line
  * keeps its height so the page does not move when the answer lands.
  */
-function Access() {
+function Access({ onDemo }) {
   const t = useT();
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState(null);
   const { data } = useApi(registrationStatus, []);
   const open = data?.registration_open;
+  const tryDemo = async () => {
+    setOpening(true);
+    setError(null);
+    try {
+      await onDemo();
+    } catch (failure) {
+      setError(failure);
+      setOpening(false);
+    }
+  };
   return (
     <div className="mt-6">
       <div className="flex flex-wrap gap-3">
@@ -166,6 +179,11 @@ function Access() {
           <ButtonLink to="/signup" variant="primary" data-testid="landing-signup">Create account</ButtonLink>
         )}
         <ButtonLink to="/login" variant={open === true ? "ghost" : "primary"} data-testid="landing-signin">Sign in</ButtonLink>
+        {data?.demo_open === true && (
+          <Button onClick={tryDemo} disabled={opening} data-testid="landing-demo">
+            {opening ? "Opening…" : "Look around an example"}
+          </Button>
+        )}
         <a href="#examples" className="inline-flex min-h-10 items-center px-1 text-sm text-[var(--c-accent-text)] underline underline-offset-2 sm:min-h-8" data-testid="landing-examples-link">
           {t("See examples")}
         </a>
@@ -174,11 +192,12 @@ function Access() {
         {open === false && t("New accounts are closed for now. If you already have one, you can sign in.")}
         {open === true && t("Holdings is free to use today.")}
       </p>
+      {error && <ErrorState error={error} testId="landing-demo-error" />}
     </div>
   );
 }
 
-export default function Landing() {
+export default function Landing({ onDemo }) {
   const t = useT();
   return (
     <div data-testid="landing">
@@ -206,7 +225,7 @@ export default function Landing() {
           <p className="mt-2 max-w-prose text-base leading-relaxed text-muted">
             {t("It is for people whose savings are spread over several of these, and who want one clear number instead of a spreadsheet.")}
           </p>
-          <Access />
+          <Access onDemo={onDemo} />
         </section>
 
         <section id="examples" aria-labelledby="landing-examples-title" className="scroll-mt-16">

@@ -8,6 +8,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 
+from .demo import is_demo
 from .models import User
 
 
@@ -70,6 +71,8 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    is_demo = serializers.SerializerMethodField()
+
     class Meta:
         model = User
         fields = (
@@ -85,6 +88,7 @@ class UserSerializer(serializers.ModelSerializer):
             # so the app could not answer "am I an admin?" from its own UI.
             "date_joined",
             "last_login",
+            "is_demo",
         )
         read_only_fields = (
             "id",
@@ -93,6 +97,9 @@ class UserSerializer(serializers.ModelSerializer):
             "date_joined",
             "last_login",
         )
+
+    def get_is_demo(self, user) -> bool:
+        return is_demo(user)
 
 
 class AdminUserSerializer(serializers.ModelSerializer):

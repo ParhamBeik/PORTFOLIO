@@ -3,6 +3,8 @@
     python manage.py seed_showcase                 # first time: asks for a password
     python manage.py seed_showcase --reset         # wipe the demo's data and rebuild it
     python manage.py seed_showcase --dry-run       # do everything, print the report, keep nothing
+    python manage.py seed_showcase --public-demo   # the example portfolio strangers may open (README);
+                                                   # no password, no paid research run
 
 Every write goes through the path a person's would: trades through
 `create_ledger_entry` with no price given, so each one is booked at the
@@ -27,6 +29,7 @@ from django.urls import resolve
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from accounts.demo import DEMO_EMAIL
 from accounts.models import User
 from marketdata.currency import holding_value_to_toman
 from marketdata.jalali import TEHRAN, tehran_day
@@ -96,14 +99,20 @@ class Command(BaseCommand):
         parser.add_argument("--reset", action="store_true", help="Wipe this user's portfolio data and rebuild it.")
         parser.add_argument("--dry-run", action="store_true", help="Build everything, report, then roll back.")
         parser.add_argument("--skip-research", action="store_true", help="Do not call the AI provider.")
+        parser.add_argument("--public-demo", action="store_true",
+                            help="Build the read-only example portfolio, which has no password.")
 
-    def handle(self, *args, email, reset, dry_run, skip_research, **options):
+    def handle(self, *args, email, reset, dry_run, skip_research, public_demo, **options):
         self.notes = []
+        if public_demo:
+            email, skip_research = DEMO_EMAIL, True
         user = User.objects.filter(email=User.objects.normalize_email(email)).first()
         if user is not None and not reset:
             raise CommandError(f"{email} already exists. Rebuild it with --reset.")
+        if public_demo and user is not None and user.has_usable_password():
+            raise CommandError(f"{email} has a password, so it is not the example portfolio. Nothing was changed.")
         password = None
-        if user is None and not dry_run:
+        if user is None and not dry_run and not public_demo:
             password = self._ask_password()
 
         with transaction.atomic():

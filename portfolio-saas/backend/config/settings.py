@@ -237,6 +237,10 @@ REST_FRAMEWORK = {
         # room full of guests can be accommodated without a deploy.
         "login": os.getenv("LOGIN_THROTTLE", "20/min"),
         "register": os.getenv("REGISTER_THROTTLE", "5/hour"),
+        # Opening the example portfolio, per IP. What a demo session then reads
+        # is counted on the ordinary "user" bucket, and every demo visitor is the
+        # same user, so all of them together get one member's share of the server.
+        "demo": os.getenv("DEMO_THROTTLE", "20/min"),
         # Browser timing beacons: unauthenticated (sendBeacon carries no
         # Authorization header), so per IP. A tab flushes about four times a
         # minute; this leaves room for a full office behind one NAT.
@@ -298,6 +302,10 @@ SIMPLE_JWT = {
 }
 JWT_COOKIE_SECURE = not DEBUG
 REGISTRATION_OPEN = os.getenv("REGISTRATION_OPEN", "1") == "1"
+# The public example portfolio (`accounts/demo.py`). Off until the right to show
+# the market feed to people without an account is confirmed. How to turn it on:
+# README, "Example portfolio".
+DEMO_ENABLED = os.getenv("DEMO_ENABLED", "0") == "1"
 # Shown on the terms and privacy pages. Kept in the environment, not the code,
 # because it is a real person's mailbox until the service has its own domain.
 CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "")

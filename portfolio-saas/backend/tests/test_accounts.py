@@ -76,6 +76,7 @@ def test_registration_status_matches_the_server_gate(is_open):
         "self_service_reset": True,
         # Printed on /terms and /privacy; it comes from the environment.
         "contact_email": "help@example.com",
+        "demo_open": False,
     }
 
 
