@@ -286,7 +286,15 @@ def _rotate_refresh(refresh: str) -> dict:
     if cached and _replayable(cached):
         return dict(cached)
     serializer = PasswordAwareTokenRefreshSerializer(data={"refresh": refresh})
-    serializer.is_valid(raise_exception=True)
+    try:
+        serializer.is_valid(raise_exception=True)
+    except AuthenticationFailed:
+        # Another request may have rotated this token after we stopped waiting
+        # for it. The session is alive then, and must not be reported as ended.
+        cached = cache.get(key)
+        if cached and _replayable(cached):
+            return dict(cached)
+        raise
     payload = dict(serializer.validated_data)
     payload["refresh"] = payload.get("refresh", refresh)
     payload["session_expires_at"] = _session_expires_at()
@@ -323,7 +331,14 @@ class CookieTokenRefreshView(APIView):
         if not refresh:
             return Response({"detail": "Refresh session is missing."}, status=401)
 
-        payload = _rotate_refresh(refresh)
+        try:
+            payload = _rotate_refresh(refresh)
+        except AuthenticationFailed:
+            # Said explicitly: with no authenticator DRF renders this as 403,
+            # which the browser cannot tell from a CSRF refusal, so it kept
+            # waiting for an ended session on every visit. The cookie is left
+            # alone, since a parallel request may just have replaced it.
+            return Response({"detail": "Refresh session is invalid."}, status=401)
         rotated = payload.pop("refresh")
         return _set_refresh_cookie(Response(payload), request, rotated)
 
