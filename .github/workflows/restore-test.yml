@@ -84,25 +84,27 @@ jobs:
 
       - name: Dump, encrypt and copy to S3-style storage
         run: |
-          docker run -d --name s3 -p 9000:9000 -e MINIO_ROOT_USER=synthetic -e MINIO_ROOT_PASSWORD=synthetic-only \
-            minio/minio:RELEASE.2024-10-13T13-34-11Z server /data
-          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:9000/minio/health/ready
+          # A stand-in S3 server; Docker Hub no longer serves the MinIO image.
+          pipx install -q 'moto[server]==5.*'
+          moto_server -H 127.0.0.1 -p 9000 >"${RUNNER_TEMP}/s3.log" 2>&1 &
+          curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/moto-api/
           {
             echo "RCLONE_CONFIG_OFFSITE_TYPE=s3"
-            echo "RCLONE_CONFIG_OFFSITE_PROVIDER=Minio"
-            echo "RCLONE_CONFIG_OFFSITE_ENDPOINT=http://localhost:9000"
+            echo "RCLONE_CONFIG_OFFSITE_PROVIDER=Other"
+            echo "RCLONE_CONFIG_OFFSITE_ENDPOINT=http://127.0.0.1:9000"
             echo "RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=synthetic"
             echo "RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=synthetic-only"
             echo "BACKUP_PASSPHRASE_FILE=${RUNNER_TEMP}/pass"
           } >>"$GITHUB_ENV"
-          export RCLONE_CONFIG_OFFSITE_TYPE=s3 RCLONE_CONFIG_OFFSITE_PROVIDER=Minio RCLONE_CONFIG_OFFSITE_ENDPOINT=http://localhost:9000 \
+          export RCLONE_CONFIG_OFFSITE_TYPE=s3 RCLONE_CONFIG_OFFSITE_PROVIDER=Other RCLONE_CONFIG_OFFSITE_ENDPOINT=http://127.0.0.1:9000 \
             RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=synthetic RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=synthetic-only
           openssl rand -hex 32 >"${RUNNER_TEMP}/pass"
           mkdir "${RUNNER_TEMP}/backups"
           # The nightly job's own pg_dump flags.
           pg_dump --format=custom --compress=zstd:9 --no-owner --no-acl -d synthetic -f "${RUNNER_TEMP}/backups/daily-$(date -u +%F).dump"
           rclone mkdir offsite:backups
-          OFFSITE_DEST=offsite:backups/portfolio BACKUP_DIR="${RUNNER_TEMP}/backups" BACKUP_PASSPHRASE_FILE="${RUNNER_TEMP}/pass" \
+          # Cutoff 0 sends it in parts, the way a 4 GB dump travels.
+          RCLONE_S3_UPLOAD_CUTOFF=0 OFFSITE_DEST=offsite:backups/portfolio BACKUP_DIR="${RUNNER_TEMP}/backups" BACKUP_PASSPHRASE_FILE="${RUNNER_TEMP}/pass" \
             bash scripts/offsite_backup.sh
 
       - name: Download the copy, restore it and compare every key table
