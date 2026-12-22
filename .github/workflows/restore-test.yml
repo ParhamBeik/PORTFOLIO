@@ -117,3 +117,13 @@ jobs:
             echo "::error::a wrong passphrase was accepted"; exit 1
           fi
           [ "$(psql -At postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore_check_%'")" = 0 ]
+
+      # The commands a person follows on a rented machine, word for word.
+      - name: The runbook's Docker steps work
+        run: |
+          mkdir "${RUNNER_TEMP}/work" && cd "${RUNNER_TEMP}/work"
+          cp "${RUNNER_TEMP}"/downloaded/* "${RUNNER_TEMP}/pass" "${GITHUB_WORKSPACE}/portfolio-saas/scripts/restore_check.sh" .
+          docker run -d --name restore -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+          docker exec restore apk add --no-cache bash openssl coreutils
+          sleep 10
+          docker exec -e PGHOST=/var/run/postgresql -e PGUSER=postgres -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'

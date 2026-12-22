@@ -13,7 +13,7 @@ today="$(date -u +%F)"
 
 fail() { echo "FAIL: $*" >&2; cat "${scratch}/out" >&2; exit 1; }
 run() {
-  env RCLONE_CONFIG_T_TYPE=local RCLONE_CONFIG_T_NOUNC=canary-secret BACKUP_DIR="${backups}" \
+  env RCLONE_CONFIG_T_TYPE=local RCLONE_CONFIG_T_SECRET_ACCESS_KEY=canary-secret BACKUP_DIR="${backups}" \
     OFFSITE_DEST="T:${remote}" "$@" bash "${script}" >"${scratch}/out" 2>&1
 }
 refuses() { # <text expected in the error> <env...>
@@ -68,6 +68,11 @@ refuses "checksum differs" PATH="${scratch}/bin:${PATH}" OFFSITE_KEEP=1
 # The upload itself fails.
 printf '#!/usr/bin/env bash\nexit 1\n' >"${scratch}/bin/rclone"
 refuses "upload failed" PATH="${scratch}/bin:${PATH}"
+
+# Unreachable storage: rclone's own error text must not carry the key either.
+refuses "upload failed" RCLONE_CONFIG_T_TYPE=s3 RCLONE_CONFIG_T_PROVIDER=Other RCLONE_CONFIG_T_ACCESS_KEY_ID=canary-id \
+  RCLONE_CONFIG_T_ENDPOINT=http://127.0.0.1:1 RCLONE_LOW_LEVEL_RETRIES=1 OFFSITE_DEST=T:bucket/portfolio
+grep -q canary- "${scratch}/out" && fail "printed a credential after a failed upload"
 
 # Local problems: damaged, unverified, not really encrypted, or stale.
 printf X >>"${backups}/daily-${today}.dump.enc"
