@@ -235,8 +235,52 @@ def test_refresh_token_error_during_rotation_is_auth_failure(make_user, monkeypa
     monkeypatch.setattr(TokenRefreshSerializer, "validate", revoked_during_rotation)
     response = client.post("/api/token/refresh/", {}, format="json", HTTP_X_CSRFTOKEN=csrf)
 
-    assert response.status_code in (401, 403)  # 403: no authenticator, so DRF downgrades
-    assert response.status_code != 500
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize("kind", ["expired", "unreadable"])
+def test_an_ended_session_is_401_and_a_csrf_refusal_stays_403(make_user, kind):
+    """The browser forgets its session hint on 401 only, so the two must differ."""
+    from rest_framework_simplejwt.tokens import RefreshToken
+
+    token = RefreshToken.for_user(make_user(email="ended@test.test"))
+    token.set_exp(lifetime=-timedelta(minutes=1))
+    client = APIClient(enforce_csrf_checks=True)
+    csrf = client.get("/api/auth/csrf/").json()["csrf_token"]
+    client.cookies["ps_refresh"] = str(token) if kind == "expired" else "not-a-token"
+
+    ended = client.post("/api/token/refresh/", {}, format="json", HTTP_X_CSRFTOKEN=csrf)
+    no_csrf = client.post("/api/token/refresh/", {}, format="json")
+
+    assert ended.status_code == 401
+    assert "ps_refresh" not in ended.cookies
+    assert no_csrf.status_code == 403
+
+
+def test_a_refresh_that_loses_to_a_slow_one_gets_its_answer(make_user, monkeypatch):
+    """Two tabs, and the winner finishes only after the loser stopped waiting."""
+    from accounts import views
+    from rest_framework_simplejwt.exceptions import TokenError
+    from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+    from rest_framework_simplejwt.tokens import RefreshToken
+
+    user = make_user(email="slow-winner@test.test")
+    presented, successor = str(RefreshToken.for_user(user)), str(RefreshToken.for_user(user))
+    key = views._rotation_replay_key(presented)
+    cache.add(f"{key}:lock", 1, 5)
+    monkeypatch.setattr(views, "_await_replay", lambda _key: None)
+
+    def winner_finishes_first(_serializer, _attrs):
+        cache.set(key, {"access": "winner", "refresh": successor}, 30)
+        raise TokenError("Token is blacklisted")
+
+    monkeypatch.setattr(TokenRefreshSerializer, "validate", winner_finishes_first)
+    client = APIClient()
+    client.cookies["ps_refresh"] = presented
+    response = client.post("/api/token/refresh/", {}, format="json")
+
+    assert response.status_code == 200
+    assert response.json()["access"] == "winner"
 
 
 def test_login_wrong_password_rejected():
@@ -1729,10 +1773,7 @@ def test_a_deactivated_member_can_neither_log_in_nor_refresh(make_user):
     refreshed = client.post("/api/token/refresh/", {}, format="json")
 
     assert login.status_code == 401
-    # This endpoint deliberately has no authenticator because the refresh
-    # credential is an HttpOnly cookie; DRF may render AuthenticationFailed as
-    # 403 when it cannot emit a WWW-Authenticate challenge.
-    assert refreshed.status_code in (401, 403)
+    assert refreshed.status_code == 401
 
 
 def test_an_operator_cannot_deactivate_their_own_account(make_user):
