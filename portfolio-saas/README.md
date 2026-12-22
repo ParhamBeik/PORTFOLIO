@@ -229,7 +229,7 @@ We keep the same bytes, for 64-bit Intel/AMD servers, in two places:
 
 - **GHCR, private:** `ghcr.io/parhambeik/portfolio-minio`. `scripts/deploy.sh` restores
   from it only when the server has no MinIO image. A new server needs
-  `docker login ghcr.io` first.
+  `docker login ghcr.io` first, with a ParhamBeik token that has `read:packages`.
 - **The USB drive:** `scripts/pull_vps_archive_to_usb.sh` saves it once, under
   `vps-archive/images/`. Use this when GHCR cannot be reached: copy the file to the
   server and run `docker load -i minio-RELEASE.2024-10-13T13-34-11Z-amd64.tar`.
