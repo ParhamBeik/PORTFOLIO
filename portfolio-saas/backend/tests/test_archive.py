@@ -519,6 +519,34 @@ def test_a_rate_limit_trip_waits_minutes_not_a_day(settings):
     assert state.last_error == "Daily quota unavailable (plan_blocked)."
 
 
+def test_a_full_five_minute_window_waits_minutes_not_a_day(settings):
+    """The rolling window empties by itself. Read as a spent wallet, one burst
+    parked 3,126 stock fetches until the next day on 2026-12-22."""
+    from marketdata.quota import (
+        REASON_WINDOW_LIMITED, QuotaExhausted, _check_and_record_window,
+    )
+
+    settings.MARKETDATA_REQUIRE_SHARED_WINDOW = False
+    settings.MARKETDATA_WINDOW_LIMIT = 1
+    now = timezone.now()
+    state = _state("window-sym")
+    sibling_due = now + timedelta(minutes=5)
+    sibling = _state("window-sib", next_attempt_at=sibling_due)
+    with patch("marketdata.quota.get_redis", return_value=None):
+        _check_and_record_window(ARCHIVE)
+        with patch("marketdata.archive._fetch_and_ingest",
+                   side_effect=lambda _state: _check_and_record_window(ARCHIVE)):
+            with pytest.raises(QuotaExhausted) as refused:
+                run_archive_state(state.pk)
+    assert refused.value.reason == REASON_WINDOW_LIMITED and refused.value.is_pacing
+
+    state.refresh_from_db()
+    sibling.refresh_from_db()
+    assert now < state.next_attempt_at <= now + timedelta(minutes=15)
+    assert state.last_error == ""
+    assert abs((sibling.next_attempt_at - sibling_due).total_seconds()) < 2
+
+
 def test_a_local_meter_at_its_ceiling_still_waits_for_rollover():
     """No breaker entry exists when our own meter says the day is spent."""
     from marketdata.quota import REASON_PLAN_BLOCKED, QuotaExhausted

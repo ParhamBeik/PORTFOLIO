@@ -461,7 +461,7 @@ def _workflow_history():
 # Reason codes a run sets when it stood down on purpose. Pacing is the archive
 # spreading its budget across the day; neither is a failure, and neither belongs
 # in the operator's error distribution.
-NON_FAILURE_REASON_CODES = ("archive_paced",)
+NON_FAILURE_REASON_CODES = ("archive_paced", "window_limited")
 
 
 def _error_code_breakdown(since=None):
