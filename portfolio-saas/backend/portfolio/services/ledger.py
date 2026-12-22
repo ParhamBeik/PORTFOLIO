@@ -416,6 +416,10 @@ def update_ledger_entry(
     if LedgerEntry.objects.filter(reversal_of=entry).exists():
         raise LedgerError("Cannot edit an entry that has already been reversed.")
     if asset is not None and asset.pk != entry.asset_id:
+        if (kind or entry.kind) in {LedgerEntry.Kind.BUY, LedgerEntry.Kind.SELL} and unit_price_tomans is None:
+            # The saved price belongs to the other asset; keeping it would book
+            # a quarter coin at the price of a one-gram one.
+            raise LedgerError("Enter the price for one of the new asset.")
         _correct_asset(entry, asset, destination)
     if kind is not None and kind != entry.kind:
         # Keep corrections within the same shape; changing cash into a position
@@ -460,8 +464,10 @@ def update_ledger_entry(
         entry.note = note[:200]
     if quantity is not None:
         entry.quantity = _decimal(quantity, "quantity", required=True)
+    # Only a changed count is judged, so an old fraction cannot block a note.
     if (
-        entry.asset and entry.asset.quantity_step == "1"
+        was != (entry.asset, entry.quantity)
+        and entry.asset and entry.asset.quantity_step == "1"
         and entry.quantity is not None and entry.quantity % 1
     ):
         raise LedgerError("This one is counted in whole units — enter a whole number.")
@@ -530,7 +536,8 @@ def update_ledger_entry(
         and not entry.asset.is_house and was != (entry.asset, entry.quantity)
     ):
         previous["history"] = correction_history(
-            entry, was=was, now=(entry.asset, entry.quantity)
+            entry, states=[*entry.revisions, previous],
+            was=was, now=(entry.asset, entry.quantity),
         )
     entry.revisions = [*entry.revisions, previous]
     entry.save()
@@ -594,7 +601,12 @@ def delete_ledger_entry(*, user, account_id: int, entry_id: int) -> None:
     holding = Holding.objects.filter(account=entry.account, asset_id=entry.asset_id).first()
     metadata = {field: getattr(holding, field) for field in ["display_name", "is_hidden"]} if holding else {}
     entry.removed_at = timezone.now()
-    revision = {"removed_at": entry.removed_at.isoformat()}
+    # The state being removed, dated: `price_history._presence` reads it.
+    revision = {
+        "account_id": entry.account_id,
+        "updated_at": entry.updated_at.isoformat(),
+        "removed_at": entry.removed_at.isoformat(),
+    }
     entry.revisions = [*entry.revisions, revision]
     entry.save(update_fields=["removed_at", "revisions", "updated_at"])
     _commit_projections(entry.account)
@@ -917,6 +929,33 @@ def active_entries(accounts, *, kinds=None, asset_ids=None) -> list[LedgerEntry]
         for entry in entries
         if entry.reversal_of_id is None and entry.pk not in reversed_ids
     ]
+
+
+def external_flows(accounts) -> list[tuple[LedgerEntry, int]]:
+    """`(entry, +1 in / -1 out)` for money that crossed the portfolio's edge.
+
+    A trade settles against the balance only once the portfolio tracks cash.
+    Before that a sale's money leaves the total and a buy's arrives from outside
+    it, exactly like a withdrawal and a deposit. The switch is per entry and in
+    ledger order, the same rule `_projection_state` settles by, so no trade is
+    ever both a cash movement and a flow.
+    """
+    signs = {
+        LedgerEntry.Kind.DEPOSIT: 1,
+        LedgerEntry.Kind.OPENING_CASH: 1,
+        LedgerEntry.Kind.WITHDRAWAL: -1,
+    }
+    untracked = {LedgerEntry.Kind.BUY: 1, LedgerEntry.Kind.SELL: -1}
+    settling, flows = set(), []
+    for entry in active_entries(accounts):
+        if entry.kind in CASH_KINDS:
+            settling.add(entry.account_id)
+        sign = signs.get(entry.kind)
+        if sign is None and entry.account_id not in settling:
+            sign = untracked.get(entry.kind)
+        if sign is not None:
+            flows.append((entry, sign))
+    return flows
 
 
 def _active_entries(account: Account) -> list[LedgerEntry]:

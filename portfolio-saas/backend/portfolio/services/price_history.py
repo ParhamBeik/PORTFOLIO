@@ -6,7 +6,7 @@ from bisect import bisect_right
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import Avg, Q
+from django.db.models import Avg, Min, Q
 from django.db.models.functions import TruncDate
 
 from marketdata import jalali
@@ -220,21 +220,69 @@ CARRY_LOOKBACK_DAYS = 30
 CARRY_SESSIONS = 5
 
 
-def _arrived_at(entry):
-    """When the entry was moved into the portfolio it is in, or None if it never was.
+def _presence(states):
+    """`(day it was moved in or None, [(removed, restored)])` from its revisions.
 
-    Each revision holds the fields of one earlier state, `updated_at` included,
-    so the first state after the last change of account carries the move's time.
+    Each full revision holds the fields of one earlier state, `updated_at`
+    included, so the first state after a change of account, or after a removal,
+    carries the time of that change. A removal written before 2026-12-23 carries
+    only its own time, so it can end a spell here but not date a move.
     """
-    states = [
-        (row["account_id"], datetime.fromisoformat(row["updated_at"]))
-        for row in entry.revisions
-    ] + [(entry.account_id, entry.updated_at)]
-    moved = None
-    for (before, _), (after, since) in zip(states, states[1:]):
-        if before != after:
-            moved = since
-    return moved
+    moved = removed = account_id = None
+    gaps = []
+    for row in states:
+        if row.get("updated_at") and "account_id" in row:
+            since = tehran_day(datetime.fromisoformat(row["updated_at"]))
+            if removed:
+                gaps.append((removed, since))
+                removed = None
+            if account_id not in (None, row["account_id"]):
+                moved = since
+            account_id = row["account_id"]
+        if row.get("removed_at"):
+            removed = removed or tehran_day(datetime.fromisoformat(row["removed_at"]))
+    return moved, gaps
+
+
+def _counted_days(entry, states, *, before, since=None):
+    """The recorded days whose total provably held the entry, oldest first.
+
+    A nightly total holds what was in the book that night, so an entry is in the
+    ones sealed since it was typed. A missed night is rebuilt later from the
+    ledger, which then holds the entry on earlier days too; row ids say which
+    rebuilt totals were written after it. Anything older is not provable here:
+    a `system` opening may stand for a holding of any age. `since` is for an
+    operator who knows better.
+    """
+    rows = Snapshot.objects.filter(
+        user_id=entry.account.user_id, account_id=entry.account_id, day__lt=before,
+    )
+    sealed = Snapshot.objects.filter(is_estimated=False)
+
+    def first_sealed(day):
+        return sealed.filter(day__gte=day).aggregate(first=Min("id"))["first"]
+
+    if since is not None:
+        rows = rows.filter(day__gte=since)
+    else:
+        typed = tehran_day(entry.created_at)
+        counted = Q(day__gte=typed)
+        first = first_sealed(typed)
+        if first is not None:
+            counted |= Q(
+                is_estimated=True, id__gt=first, day__gte=tehran_day(entry.timestamp)
+            )
+        rows = rows.filter(counted)
+    # Rebuilt after the correction: already right.
+    corrected = first_sealed(before)
+    if corrected is not None:
+        rows = rows.exclude(is_estimated=True, id__gt=corrected)
+    moved, gaps = _presence(states)
+    if moved is not None:
+        rows = rows.filter(day__gte=moved)
+    for removed, restored in gaps:
+        rows = rows.exclude(day__gte=removed, day__lt=restored)
+    return list(rows.order_by("day").values_list("day", flat=True))
 
 
 def _prices_on(asset, days):
@@ -293,33 +341,21 @@ def _prices_on(asset, days):
     return out
 
 
-def correction_history(entry, *, was, now) -> dict[str, str]:
+def correction_history(entry, *, states, was, now, at=None, since=None) -> dict[str, str]:
     """`{day: Toman}` a corrected opening moves each recorded daily total by.
 
-    `was` and `now` are `(asset, quantity)`. A stored total is a photograph of
-    the book as it was recorded, so a wrong opening is inside all of them, and
-    fixing only today's holding would draw the correction as a gain or a loss.
-    The photographs stay as they are; the difference is kept with the revision
-    and added when the chart is read (`correction_shifts`).
-
-    An entry moved here from another portfolio corrects only the days since the
-    move: the earlier totals here never held it.
+    `was` and `now` are `(asset, quantity)`; `states` is the entry's revisions up
+    to and including the one being corrected; `at` is when it was corrected
+    (default now). A stored total is a photograph of the book as it was
+    recorded, so a wrong opening is inside it, and fixing only today's holding
+    would draw the correction as a gain or a loss. The photographs stay as they
+    are; the difference is kept with the revision and added when the chart is
+    read (`correction_shifts`). `_counted_days` decides which days held it.
 
     Empty when one of the assets has no price at all: half a correction would
     draw a bigger false step than none.
     """
-    today = tehran_day()
-    days = Snapshot.objects.filter(
-        user_id=entry.account.user_id, account_id=entry.account_id, day__lt=today,
-    )
-    if entry.source != "system":
-        # A typed opening is only in the totals sealed since it was typed. A
-        # system one was made from a holding those totals already counted.
-        days = days.filter(day__gte=tehran_day(entry.created_at))
-    moved = _arrived_at(entry)
-    if moved is not None:
-        days = days.filter(day__gte=tehran_day(moved))
-    days = list(days.order_by("day").values_list("day", flat=True))
+    days = _counted_days(entry, states, before=tehran_day(at), since=since)
     if not days:
         return {}
     shift = dict.fromkeys(days, Decimal("0"))

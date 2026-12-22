@@ -440,7 +440,11 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
             <Field label="Asset" hint={assetKey === row.asset_key ? undefined
               : fixesHistory ? "Past days are corrected too, so this does not show as a profit or a loss."
               : "Past days on the chart are not corrected for this kind of change."}>
-              <Select label="Asset" value={assetKey} onChange={(e) => setAssetKey(e.target.value)} data-testid="ledger-edit-asset" className="w-full">
+              <Select label="Asset" value={assetKey} onChange={(e) => {
+                setAssetKey(e.target.value);
+                // The old asset's price says nothing about the new one.
+                if (tradeKind) setPrice(e.target.value === row.asset_key ? row.unit_price_tomans ?? "" : "");
+              }} data-testid="ledger-edit-asset" className="w-full">
                 {assetOptions.map((a) => <option key={a.key} value={a.key}>{assetLabel(a)}</option>)}
               </Select>
             </Field>

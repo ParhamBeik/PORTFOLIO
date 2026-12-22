@@ -377,36 +377,48 @@ def account_performance(account, *, basis=None) -> dict:
     # cash flow into TWR/XIRR -- `ledger.active_entries` owns that rule.
     from marketdata.jalali import tehran_day
 
-    from .ledger import active_entries
+    from .ledger import external_flows
 
-    flows = active_entries(
-        account, kinds=[LedgerEntry.Kind.DEPOSIT, LedgerEntry.Kind.WITHDRAWAL]
-    )
+    # Opening cash is in the starting value. So is a trade dated before it.
+    flows = [
+        (entry, sign) for entry, sign in external_flows(account)
+        if entry.kind != LedgerEntry.Kind.OPENING_CASH and (
+            entry.timestamp > start
+            or entry.kind not in {LedgerEntry.Kind.BUY, LedgerEntry.Kind.SELL}
+        )
+    ]
     factor = Decimal("1")
     segment_start = start_value
     investor_cashflows = [(tehran_day(start) if start.tzinfo else start.date(), -start_value)]
-    for entry in flows:
-        before = value_as_of(
-            account.user,
-            account=account,
-            as_of=entry.timestamp - dt.timedelta(microseconds=1),
-            basis=basis,
-        )
-        if before.get("quality_status") != "complete":
-            return {
-                "performance_available": False,
-                "reason": "incomplete_opening_valuation",
-                "detail": "A cash-flow boundary valuation is incomplete.",
-                "excluded": before.get("excluded", []),
-            }
-        before_value = Decimal(str(before["total"]))
-        if segment_start <= 0:
-            return {
-                "performance_available": False,
-                "reason": "non_positive_segment",
-                "detail": "A TWR segment start value was zero or negative.",
-            }
-        factor *= before_value / segment_start
+    flow_day = None
+    for entry, sign in flows:
+        # One valuation per day of flows, not per flow: an imported list of
+        # trades would otherwise value the whole book once for each of them.
+        day = tehran_day(entry.timestamp) if entry.timestamp.tzinfo else entry.timestamp.date()
+        if day != flow_day:
+            flow_day = day
+            before = value_as_of(
+                account.user,
+                account=account,
+                as_of=entry.timestamp - dt.timedelta(microseconds=1),
+                basis=basis,
+            )
+            if before.get("quality_status") != "complete":
+                return {
+                    "performance_available": False,
+                    "reason": "incomplete_opening_valuation",
+                    "detail": "A cash-flow boundary valuation is incomplete.",
+                    "excluded": before.get("excluded", []),
+                }
+            before_value = Decimal(str(before["total"]))
+            if segment_start <= 0:
+                return {
+                    "performance_available": False,
+                    "reason": "non_positive_segment",
+                    "detail": "A TWR segment start value was zero or negative.",
+                }
+            factor *= before_value / segment_start
+            segment_start = before_value
         flow = _flow_amount(entry, basis)
         if flow is None:
             return {
@@ -414,11 +426,9 @@ def account_performance(account, *, basis=None) -> dict:
                 "reason": "conversion_rate_unavailable",
                 "detail": "USD rate is unavailable.",
             }
-        signed_flow = flow if entry.kind == LedgerEntry.Kind.DEPOSIT else -flow
-        segment_start = before_value + signed_flow
-        investor_cashflows.append(
-            (tehran_day(entry.timestamp) if entry.timestamp.tzinfo else entry.timestamp.date(), -signed_flow)
-        )
+        signed_flow = sign * flow
+        segment_start += signed_flow
+        investor_cashflows.append((day, -signed_flow))
 
     if segment_start <= 0:
         return {
@@ -450,5 +460,5 @@ def account_performance(account, *, basis=None) -> dict:
         "twr": float(factor - Decimal("1")),
         "xirr": xirr_value,
         "assets": _position_metrics(account),
-        "methodology": "cash-flow-boundary TWR; investor XIRR; trades are internal",
+        "methodology": "cash-flow-boundary TWR; investor XIRR; trades are internal once cash is tracked",
     }

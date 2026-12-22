@@ -345,25 +345,25 @@ def _net_flows_after(accounts, series, basis):
     The chart's headline change is last minus first, so without this a deposit
     read as a gain: adding 1B Toman of cash printed "+70%" in green. Opening
     cash counts too -- it is money brought in, and the rebuilt history before
-    it does not hold it. `None` when a flow cannot be expressed in the basis.
+    it does not hold it. So does a trade in a portfolio that does not track
+    cash: its money comes from and goes back outside. `None` when a flow cannot be expressed in the basis.
     """
     if not series or not accounts:
         return "0"
-    from ..services.ledger import active_entries
+    from ..services.ledger import external_flows
     from ..services.performance import _flow_amount
 
     # The first point is that day's close, so a flow on the same day is inside it.
     first_day = datetime.strptime(series[0]["date"], "%Y-%m-%d").date()
     start = tehran_midnight(first_day + timedelta(days=1))
-    kinds = [LedgerEntry.Kind.DEPOSIT, LedgerEntry.Kind.WITHDRAWAL, LedgerEntry.Kind.OPENING_CASH]
     net = Decimal("0")
-    for entry in active_entries(accounts, kinds=kinds):
+    for entry, sign in external_flows(accounts):
         if entry.timestamp < start:
             continue
         amount = _flow_amount(entry, basis)
         if amount is None:
             return None
-        net += -amount if entry.kind == LedgerEntry.Kind.WITHDRAWAL else amount
+        net += sign * amount
     return str(net.quantize(Decimal("0.01")))
 
 
