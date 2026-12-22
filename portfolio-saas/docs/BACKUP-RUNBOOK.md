@@ -145,3 +145,9 @@ On a new server, start only the `db` service, then use the same order as
 4. `SELECT timescaledb_post_restore();` Skipping this leaves TimescaleDB's
    background work, such as compression, switched off.
 5. Restore `.env.production`, then deploy as usual.
+
+**Known gap:** on 22 December 2026 Docker Hub refused to serve the MinIO image that
+`docker-compose.prod.yml` names, and Quay refused it too. The running server
+already has it, but a new server could not download it, and production would not
+start as written. Save a copy off the server, or move to an image that is still
+published, before it is needed.
