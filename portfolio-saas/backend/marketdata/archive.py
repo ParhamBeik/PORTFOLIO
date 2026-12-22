@@ -422,8 +422,12 @@ def _fetch_and_ingest(state):
     ):
         ins_code = _resolve_ins_code(symbol)
         if not ins_code:
-            logger.info("Skipping direct TSETMC %s for %s: no ins_code in metadata.", endpoint, symbol)
-            return (0, 0), set(), set()
+            # Raise, never return empty sets: an empty expected set reads as
+            # "nothing owed", so ~1,460 symbols were stamped verified_complete
+            # with 0 rows while their history quietly stopped (2026-12-05).
+            raise MarketDataFetchError(
+                f"No ins_code in metadata for {symbol}; direct TSETMC cannot serve it."
+            )
 
     if endpoint == ArchiveFetchState.Endpoint.STOCK_HISTORY_UNADJUSTED:
         if use_direct:
