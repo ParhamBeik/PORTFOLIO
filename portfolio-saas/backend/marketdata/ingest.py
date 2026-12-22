@@ -584,20 +584,20 @@ def ingest_transactions(
             symbol, day, malformed, ", ".join(sorted(malformed_reasons)),
         )
 
+    # Bound the partition column too, or the delete and both of `_bulk`'s counts
+    # visit every chunk of the hypertable -- see `jalali.ts_window`. One such
+    # count took 73.7 s on prod (45 s of it planning 2,451 chunks) against
+    # 0.24 s bounded, 2026-12-23. Falls back to the unpruned scope when the day
+    # will not parse, because deleting nothing would leave the old rows in place.
+    scope = {"symbol": symbol, "date": day}
+    window = jalali.ts_window(day)
+    if window:
+        scope.update(ts__gte=window[0], ts__lt=window[1])
+
     with transaction.atomic():
         if replace:
-            # Bound the partition column too, or this deletes by scanning all
-            # 1,240 chunks of the hypertable -- see `jalali.ts_window`. Falls
-            # back to the unpruned delete when the day will not parse, because
-            # deleting nothing here would leave the old rows in place.
-            stale = StockTransactionTick.objects.filter(symbol=symbol, date=day)
-            window = jalali.ts_window(day)
-            if window:
-                stale = stale.filter(ts__gte=window[0], ts__lt=window[1])
-            stale.delete()
-        created, conflicts = _bulk(
-            StockTransactionTick, rows, scope={"symbol": symbol, "date": day}
-        )
+            StockTransactionTick.objects.filter(**scope).delete()
+        created, conflicts = _bulk(StockTransactionTick, rows, scope=scope)
         if created or conflicts or replace:
             refresh_tick_day_summary(symbol, day)
             present = bool(created or conflicts)

@@ -454,6 +454,27 @@ def test_scoped_fingerprint_tracks_only_panel_sources(asset_catalog):
     assert _price_version_fingerprint([kama.key]) != before
 
 
+def test_newest_id_probe_matches_the_grouped_maximum(db):
+    """The per-symbol probe versions every returns cache, so it must equal Max(id)."""
+    from django.db.models import Max
+
+    from marketdata.models import DailyStockHistory
+    from portfolio.services.returns import _newest_id_for_symbols
+
+    for symbol, day in (("AAA", 1), ("BBB", 1), ("AAA", 2), ("CCC", 1)):
+        date = f"1403-01-{day:02d}"
+        MarketCandle.objects.create(
+            symbol=symbol, timeframe=MarketCandle.ADJUSTED, date_time=date, close_price=1,
+        )
+        DailyStockHistory.objects.create(symbol=symbol, date=date, pl=1, pc=1, py=1)
+
+    for model in (MarketCandle, DailyStockHistory):
+        for symbols in (["AAA"], ["AAA", "BBB"], ["BBB", "missing"], ["AAA", "BBB", "CCC"]):
+            expected = model.objects.filter(symbol__in=symbols).aggregate(m=Max("id"))["m"]
+            assert _newest_id_for_symbols(model, symbols) == expected
+        assert _newest_id_for_symbols(model, ["missing"]) == 0
+
+
 def test_scoped_fingerprint_includes_tether_conversion_rate(asset_catalog):
     coin = asset_catalog["bitcoin_usd"]
     coin.brs_symbol = "BTC"

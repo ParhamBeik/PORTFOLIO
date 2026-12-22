@@ -205,9 +205,10 @@ def actual_trading_days(*, start=None, end=None, window_days=None):
     if window_days is not None:
         from . import jalali
         queryset = queryset.filter(date_time__in=jalali.recent_days(window_days))
-    counts = list(
-        queryset.values("date_time").annotate(n=Count("symbol", distinct=True))
-    )
+    # Plain COUNT, not COUNT(DISTINCT symbol): the timeframe is fixed above and
+    # (symbol, timeframe, date_time) is unique, so a day cannot hold a symbol
+    # twice. DISTINCT forced a sort of every candle in the window.
+    counts = list(queryset.values("date_time").annotate(n=Count("id")))
     if not counts:
         return set()
     floor = max(1, max(row["n"] for row in counts) // 5)

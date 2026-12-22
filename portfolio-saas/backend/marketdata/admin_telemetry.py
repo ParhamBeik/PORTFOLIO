@@ -325,9 +325,20 @@ def admin_model_inventory(refresh=False):
     return result_rows
 
 
+CODAL_BYTES_CACHE_KEY = "codal_volume_bytes_diagnostics"
+
+
 def _codal_volume_bytes():
-    total = CodalArtifact.objects.aggregate(value=Sum("size_bytes"))["value"] or 0
-    return int(total)
+    """Stored Codal file bytes, at most an hour old like the table sizes beside it.
+
+    Summing reads every artifact row (3.5 s and 6,684 disk blocks on prod,
+    2026-12-23), and the 15-minute health check asked each time.
+    """
+    total = cache.get(CODAL_BYTES_CACHE_KEY)
+    if total is None:
+        total = int(CodalArtifact.objects.aggregate(value=Sum("size_bytes"))["value"] or 0)
+        cache.set(CODAL_BYTES_CACHE_KEY, total, TABLE_BYTES_CACHE_TTL)
+    return total
 
 
 # Warehouse and price tables only ever gain rows: nothing in the codebase

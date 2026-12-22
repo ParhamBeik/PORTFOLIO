@@ -98,3 +98,13 @@ def test_coverage_uses_latest_filing_and_keeps_last_complete_scan(monkeypatch):
         status = _codal_status()
     assert status["research_coverage"]["summary"]["monthly_sales"]["withheld_periods"] == 1
     assert status["research_coverage"]["started_at"] == second.started_at.isoformat()
+
+
+@pytest.mark.django_db
+def test_codal_volume_is_summed_once_an_hour(django_assert_num_queries):
+    from marketdata.admin_telemetry import _codal_volume_bytes
+
+    with django_assert_num_queries(1):
+        assert _codal_volume_bytes() == 0
+        # A stored zero is an answer, not a missing one.
+        assert _codal_volume_bytes() == 0

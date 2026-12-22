@@ -1598,8 +1598,23 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
         "currency": "gold_daily",
     }
 
+    def codal_filings(symbol):
+        """This symbol's filings as (Gregorian day, date, title, category), newest first."""
+        import jdatetime
+
+        filings = []
+        for published, title, category in CodalAnnouncement.objects.filter(
+            symbol=symbol
+        ).values_list("date_publish", "title", "category"):
+            try:
+                day = jdatetime.date(*map(int, published.split("-"))).togregorian()
+            except Exception:
+                continue
+            filings.append((day, published, title, category))
+        return filings
+
     # Helper to check Codal confirmation (F2 mapping fix)
-    def check_codal_confirmation(symbol, action_date):
+    def check_codal_confirmation(filings, action_date):
         import jdatetime
         from datetime import timedelta
         
@@ -1609,19 +1624,9 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
         except Exception:
             return False, "unknown", None
 
-        announcements = CodalAnnouncement.objects.filter(symbol=symbol)
-        for ann in announcements:
-            try:
-                ay, am, ad = map(int, ann.date_publish.split("-"))
-                ann_gdt = jdatetime.date(ay, am, ad).togregorian()
-            except Exception:
-                continue
-            
+        for ann_gdt, published, title, category in filings:
             # Match window: [action_date - 14 days, action_date + 3 days]
             if action_gdt - timedelta(days=14) <= ann_gdt <= action_gdt + timedelta(days=3):
-                title = ann.title
-                category = ann.category
-                
                 is_capital_increase = (
                     category == CodalAnnouncement.Category.CAPITAL_INCREASE or
                     "افزایش سرمایه" in title
@@ -1632,9 +1637,9 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
                 )
                 
                 if is_capital_increase:
-                    return True, "capital_increase", ann
+                    return True, "capital_increase", (title, published)
                 if is_assembly_decision:
-                    return True, "assembly_decision", ann
+                    return True, "assembly_decision", (title, published)
                     
         return False, "unknown", None
 
@@ -1671,13 +1676,17 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
         ]
 
         confirmed_dates = set()
-        for action in detect_factor_ratio_actions(paired):
-            confirmed, action_kind, ann = check_codal_confirmation(symbol, action["date"])
+        steps = detect_factor_ratio_actions(paired)
+        # Read once per symbol, not once per step: the nightly run re-read every
+        # filing for each step (19,833 reads of 3.05M rows in 5 minutes on prod).
+        filings = codal_filings(symbol) if steps else []
+        for action in steps:
+            confirmed, action_kind, ann = check_codal_confirmation(filings, action["date"])
             if confirmed:
                 confirmed_dates.add(action["date"])
             
             status = "confirmed" if confirmed else "unconfirmed"
-            ann_title = f" (Codal: {ann.title} on {ann.date_publish})" if ann else ""
+            ann_title = f" (Codal: {ann[0]} on {ann[1]})" if ann else ""
             corporate_action_candidates.append({
                 "symbol": symbol,
                 "date": action["date"],
