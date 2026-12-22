@@ -223,4 +223,4 @@ from `.env.production`; the browser bundle gets its DSN at build time from the
 repository variable `VITE_SENTRY_DSN`. Both send the member's numeric id only,
 never an email or IP (`send_default_pii` stays off).
 
-The storage baseline keeps the live PostgreSQL and MinIO data on the VPS. Backup production is paused until a new backup design is approved.
+The storage baseline keeps the live PostgreSQL and MinIO data on the VPS. A nightly encrypted dump stays on the same disk; the off-server copy and the restore steps are in [`docs/BACKUP-RUNBOOK.md`](docs/BACKUP-RUNBOOK.md) (off until its setup steps are done).

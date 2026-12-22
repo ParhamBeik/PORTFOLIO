@@ -25,6 +25,9 @@ backups**. Portfolio features compute from its full history, so its data is
    - Pull backups and cold archives onto an external USB drive via
      `scripts/pull_vps_archive_to_usb.sh /Volumes/<DRIVE>` (never onto the
      Mac's internal SSD).
+   - `scripts/offsite_backup.sh` can copy that dump to outside storage and keep
+     the newest seven there. It is off until the setup in
+     [BACKUP-RUNBOOK.md](BACKUP-RUNBOOK.md) is done.
 
 ## Why
 
