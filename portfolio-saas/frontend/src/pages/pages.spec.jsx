@@ -94,6 +94,56 @@ describe("Page Rendering Tests", () => {
     expect(screen.queryByTestId("dashboard-stale-banner")).toBeNull();
   });
 
+  const renderHoldings = async (payload) => {
+    api.valuation.mockResolvedValue({ total: 1, quality_status: "complete", ...payload });
+    api.snapshots.mockResolvedValue({ series: [] });
+    api.getPerformance.mockResolvedValue({});
+    api.listLiabilities.mockResolvedValue([]);
+    api.accountDataQuality.mockResolvedValue({ quality_status: "complete", assets: [] });
+    render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    const rows = await screen.findAllByTestId("dashboard-holdings-table-row");
+    return (name) => rows.find((r) => r.textContent.includes(name));
+  };
+
+  it("shows amount, unit price and value for every kind of holding", async () => {
+    const row = await renderHoldings({
+      items: [
+        { key: "s", label: "Stock", quantity: "1000", quantity_step: "1", unit_price: 3000, unit_price_currency: "rial", value: 300000, quality_status: "live" },
+        { key: "usd_cash", label: "Dollar", quantity: "20", quantity_step: "1", unit_price: 110000, unit_price_currency: "toman", value: 2200000, quality_status: "live" },
+        { key: "h", label: "Home", is_house: true, quantity: "100", area_sqm: "91", unit_price: null, price_per_sqm_tomans: 100000000, unit_price_currency: "toman", value: 9100000000, quality_status: "manual" },
+        { key: "n", label: "Unpriced", quantity: "5", quantity_step: "1", unit_price: null, unit_price_currency: "toman", value: null, quality_status: "unavailable" },
+      ],
+      hidden_items: [
+        { key: "x", label: "Switched off", is_hidden: true, quantity: "2", quantity_step: "1", unit_price: 0, unit_price_currency: "toman", value: null, quality_status: "unavailable" },
+      ],
+    });
+    expect(screen.getByRole("columnheader", { name: "Unit price" })).toBeInTheDocument();
+    for (const text of ["1,000", "3,000 ﷼", "300,000"]) expect(row("Stock")).toHaveTextContent(text);
+    for (const text of ["20", "110,000", "2,200,000"]) expect(row("Dollar")).toHaveTextContent(text);
+    for (const text of ["91 m²", "100,000,000", "/ m²", "9,100,000,000"]) expect(row("Home")).toHaveTextContent(text);
+    for (const name of ["Unpriced", "Switched off"]) {
+      expect(row(name).querySelectorAll("td")[2]).toHaveTextContent("—");
+      expect(row(name)).not.toHaveTextContent("0 T");
+    }
+    // Phone cards show it with the other details, not behind "More".
+    expect(row("Stock").querySelectorAll("td")[2]).toHaveAttribute("data-meta");
+  });
+
+  it("labels unit prices in the basis the server answered in", async () => {
+    // The picker (mocked) still says Toman; the payload is what was converted.
+    const row = await renderHoldings({
+      basis: "usd_denominated",
+      items: [
+        { key: "s", label: "Stock", quantity: "100000", quantity_step: "1", unit_price: 0.046348, unit_price_currency: "toman", value: 4634.8, quality_status: "live" },
+        { key: "h", label: "Home", is_house: true, quantity: "100", area_sqm: "91", unit_price: null, price_per_sqm_tomans: 900, unit_price_currency: "toman", value: 81900, quality_status: "manual" },
+      ],
+    });
+    expect(row("Stock")).toHaveTextContent("$0.046348");
+    expect(row("Stock")).toHaveTextContent("$4,634.80");
+    expect(row("Home")).toHaveTextContent("$900.00");
+    expect(row("Home")).toHaveTextContent("$81,900.00");
+  });
+
   it("renders Dashboard with net worth and asset breakdown", async () => {
     api.valuation.mockResolvedValue({
       total: 500000000,

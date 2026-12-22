@@ -9,6 +9,7 @@ import {
   rial,
   money,
   unitPrice,
+  holdingUnitPrice,
   priceStatus,
   pct,
   pctShare,
@@ -53,6 +54,30 @@ test("unitPrice formats TSE quotes as rial and others as toman, with USD sub-uni
   assert.equal(unitPrice(0.046348, "rial", "usd_denominated"), "\u2066$0.046348\u2069");
   // Greater than $1 keeps 2 decimals
   assert.equal(unitPrice(154.2, "rial", "usd_denominated"), "\u2066$154.20\u2069");
+});
+
+test("unitPrice never rounds a real, tiny price to zero", () => {
+  assert.equal(unitPrice(0.4123, "toman"), "\u20660.4123\u00a0T\u2069");
+  assert.equal(unitPrice(53.4, "toman"), "\u206653.4\u00a0T\u2069");
+  assert.equal(unitPrice(12.5, "rial", "real_toman"), "\u206612.5 ﷼\u2069");
+  assert.equal(unitPrice(0.0000087654, "toman", "usd_denominated"), "\u2066$0.0000087654\u2069");
+  assert.equal(unitPrice(0.0000087654, "toman", "usdt_denominated"), "\u20660.0000087654 USDT\u2069");
+  // A real zero and a missing price keep their own faces.
+  assert.equal(unitPrice(0, "toman"), "\u20660\u00a0T\u2069");
+  assert.equal(unitPrice(null, "toman"), "—");
+});
+
+test("holdingUnitPrice reads the right field, in the row's basis, and never prints a false zero", () => {
+  const stock = { unit_price: 3000, unit_price_currency: "rial" };
+  assert.equal(holdingUnitPrice(stock, "nominal_toman"), "\u20663,000 ﷼\u2069");
+  // A house's own unit_price is not its price; the per-m² field is.
+  const house = { is_house: true, unit_price: 7, price_per_sqm_tomans: "100000000", unit_price_currency: "toman" };
+  assert.equal(holdingUnitPrice(house, "nominal_toman"), "\u2066\u2066100,000,000\u00a0T\u2069 / m²\u2069");
+  assert.equal(holdingUnitPrice({ ...house, price_per_sqm_tomans: 1000 }, "usd_denominated"), "\u2066\u2066$1,000.00\u2069 / m²\u2069");
+  for (const missing of [null, undefined, 0, "0"]) {
+    assert.equal(holdingUnitPrice({ ...stock, unit_price: missing }, "nominal_toman"), "—");
+    assert.equal(holdingUnitPrice({ ...house, price_per_sqm_tomans: missing }, "nominal_toman"), "—");
+  }
 });
 
 test("pct converts fractions to formatted percentage strings", () => {
