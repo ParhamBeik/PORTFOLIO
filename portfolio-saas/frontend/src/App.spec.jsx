@@ -6,6 +6,7 @@ vi.mock("./api.js", () => ({
   auth: { tokens: null },
   confirmPasswordReset: vi.fn(),
   login: vi.fn(),
+  mayHaveSession: vi.fn(() => true),
   me: vi.fn(async () => ({ id: 1, email: "member@example.com" })),
   register: vi.fn(),
   registrationStatus: vi.fn(async () => ({ registration_open: true, self_service_reset: true })),
@@ -19,6 +20,8 @@ const api = await import("./api.js");
 
 afterEach(() => {
   cleanup();
+  api.mayHaveSession.mockReset();
+  api.mayHaveSession.mockReturnValue(true);
   api.restoreSession.mockReset();
   api.restoreSession.mockResolvedValue("access-token");
   api.registrationStatus.mockReset();
@@ -56,4 +59,41 @@ it("sends a signed-out protected deep link to login with its return path", async
   expect(new URLSearchParams(window.location.search).get("next")).toBe(
     "/ledger?range=90#entry-7"
   );
+});
+
+it("shows a stranger the public page without waiting for any request", async () => {
+  api.mayHaveSession.mockReturnValue(false);
+  api.restoreSession.mockReturnValue(new Promise(() => {}));
+  api.registrationStatus.mockReturnValue(new Promise(() => {}));
+  window.history.pushState({}, "", "/");
+
+  render(<App />);
+
+  // Synchronous on purpose: `getBy`, not `findBy`.
+  expect(screen.getByTestId("landing")).toBeInTheDocument();
+  expect(screen.getByTestId("landing-signin")).toHaveAttribute("href", "/login");
+  // Nobody has said sign-up is open, so it is not offered.
+  expect(screen.queryByTestId("landing-signup")).toBeNull();
+});
+
+it("says sign-up is closed instead of offering a button that fails", async () => {
+  api.mayHaveSession.mockReturnValue(false);
+  api.restoreSession.mockResolvedValue(null);
+  api.registrationStatus.mockResolvedValue({ registration_open: false });
+  window.history.pushState({}, "", "/");
+
+  render(<App />);
+
+  await waitFor(() => expect(screen.getByTestId("landing-registration")).toHaveTextContent("New accounts are closed for now."));
+  expect(screen.queryByTestId("landing-signup")).toBeNull();
+});
+
+it("offers sign-up once the server says it is open", async () => {
+  api.mayHaveSession.mockReturnValue(false);
+  api.restoreSession.mockResolvedValue(null);
+  window.history.pushState({}, "", "/");
+
+  render(<App />);
+
+  expect(await screen.findByTestId("landing-signup")).toHaveAttribute("href", "/signup");
 });

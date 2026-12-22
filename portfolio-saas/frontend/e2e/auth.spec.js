@@ -9,7 +9,7 @@ test.describe("auth", () => {
   });
 
   test("login form is visible", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/login");
     await expect(page.getByTestId("auth-card")).toBeVisible();
     await expect(page.getByTestId("auth-email-input")).toBeVisible();
     await expect(page.getByTestId("auth-password-input")).toBeVisible();
@@ -22,7 +22,7 @@ test.describe("auth", () => {
   // A privacy policy nobody can read without an account is not a privacy
   // policy. The signed-out route tree was a single catch-all, so both legal
   // URLs answered with the sign-in form.
-  for (const [path, back] of [["/privacy", "Back to sign in"], ["/terms", "Back to sign in"]]) {
+  for (const [path, back] of [["/privacy", "Back to home page"], ["/terms", "Back to home page"]]) {
     test(`${path} is readable without signing in`, async ({ page }) => {
       await page.goto(path);
       await expect(page.getByTestId("legal-page")).toBeVisible();
@@ -32,7 +32,7 @@ test.describe("auth", () => {
   }
 
   test("register toggle shows strength meter path", async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/login");
     await page.getByTestId("auth-toggle-register").click();
     await page.getByTestId("auth-password-input").fill("Abcd1234!");
     await expect(page.getByTestId("auth-strength-meter")).toBeVisible();

@@ -18,7 +18,9 @@ import {
   indexPoint,
   date,
 } from "./format.js";
-import { setLang, translate } from "./i18n.js";
+import { loadDictionary, setLang, translate } from "./i18n.js";
+
+await loadDictionary();
 
 test("num formatters handle valid and invalid numbers gracefully", () => {
   assert.equal(num(1234.567, 2), "1,234.57");

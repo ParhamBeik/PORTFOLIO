@@ -29,6 +29,8 @@ import { defineConfig, devices } from "@playwright/test";
  *
  * Specs soft-skip when the app or backend is unavailable so CI can still parse.
  */
+const baseURL = process.env.PLAYWRIGHT_TEST_BASE_URL || process.env.BASE_URL || "http://localhost:5173";
+
 export default defineConfig({
   testDir: "./e2e",
   timeout: 90 * 1000,
@@ -39,7 +41,9 @@ export default defineConfig({
   workers: 1,
   reporter: "list",
   use: {
-    baseURL: process.env.PLAYWRIGHT_TEST_BASE_URL || process.env.BASE_URL || "http://localhost:5173",
+    baseURL,
+    // A new visitor gets Persian; the specs read English labels.
+    storageState: { cookies: [], origins: [{ origin: new URL(baseURL).origin, localStorage: [{ name: "lang", value: "en" }] }] },
     trace: "on-first-retry",
     screenshot: "only-on-failure",
   },

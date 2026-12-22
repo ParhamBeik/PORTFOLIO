@@ -1,27 +1,24 @@
-import { translate } from "./i18n.js";
+import { languageReady, translate, useT } from "./i18n.js";
 import { lazy, Suspense, useEffect, useState } from "react";
-import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
-import { auth, me, restoreSession, SESSION_EXPIRED_EVENT } from "./api.js";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { auth, mayHaveSession, me, restoreSession, SESSION_EXPIRED_EVENT } from "./api.js";
 import { clearMobileData, hasOfflineSnapshot, isNative } from "./mobile.js";
 import { beginPage } from "./perf.js";
 import { Network } from "@capacitor/network";
-import * as Sentry from "@sentry/react";
-import OfflinePortfolio from "./OfflinePortfolio.jsx";
-import Auth from "./components/Auth.jsx";
-import ResetPassword from "./components/ResetPassword.jsx";
-import VerifyEmail from "./components/VerifyEmail.jsx";
-import Legal from "./components/Legal.jsx";
-import { PortfolioProvider, usePortfolio } from "./components/PortfolioContext.jsx";
-import { hasAnyHoldings } from "./holdingsGate.js";
-import Shell from "./components/Shell.jsx";
+import { setErrorUser } from "./errorReporting.js";
 import { Loading } from "./components/ui.jsx";
+import Landing from "./pages/Landing.jsx";
 
-const Onboarding = lazy(() => import("./pages/Onboarding.jsx"));
-const Ops = lazy(() => import("./pages/Ops.jsx"));
-const PortfolioDestination = lazy(() => import("./pages/Consolidated.jsx").then((m) => ({ default: m.PortfolioDestination })));
-const ActivityDestination = lazy(() => import("./pages/Consolidated.jsx").then((m) => ({ default: m.ActivityDestination })));
-const ResearchDestination = lazy(() => import("./pages/Consolidated.jsx").then((m) => ({ default: m.ResearchDestination })));
-const CompareDestination = lazy(() => import("./pages/Consolidated.jsx").then((m) => ({ default: m.CompareDestination })));
+// Only the public page is in the first download. Every other page is fetched
+// when it is opened, together with the Persian it needs.
+const page = (load) => lazy(() => Promise.all([load(), languageReady()]).then(([m]) => m));
+const loadSignedIn = () => import("./SignedIn.jsx");
+const SignedIn = page(loadSignedIn);
+const OfflinePortfolio = page(() => import("./OfflinePortfolio.jsx"));
+const Auth = page(() => import("./components/Auth.jsx"));
+const ResetPassword = page(() => import("./components/ResetPassword.jsx"));
+const VerifyEmail = page(() => import("./components/VerifyEmail.jsx"));
+const Legal = page(() => import("./components/Legal.jsx"));
 
 const PAGE_TITLES = {
   "/": "Portfolio",
@@ -72,21 +69,6 @@ function LoginRedirect() {
   );
 }
 
-function MarketsRedirect() {
-  const { search } = useLocation();
-  const view = new URLSearchParams(search).get("view");
-  return <Navigate to={view === "comparison" ? "/compare" : "/research?view=companies"} replace />;
-}
-
-function LegacyRedirect({ to }) {
-  const { search, hash } = useLocation();
-  const [path, targetQuery = ""] = to.split("?");
-  const params = new URLSearchParams(search);
-  for (const [key, value] of new URLSearchParams(targetQuery)) params.set(key, value);
-  const query = params.toString();
-  return <Navigate to={`${path}${query ? `?${query}` : ""}${hash}`} replace />;
-}
-
 // Signing in swaps one BrowserRouter for another, and the new one reads whatever
 // URL the address bar holds -- which is still /login. Rewriting the URL before
 // the state change is what makes the signed-in tree mount on the requested page;
@@ -107,29 +89,34 @@ function AuthRoute({ mode, onAuthed }) {
 }
 
 function RouteTitle({ signedIn = false }) {
+  const t = useT();
   const { pathname, search } = useLocation();
   const view = new URLSearchParams(search).get("view");
+  // "/" is two pages. Timed under one name, the public page's quick loads would
+  // hide a slow portfolio.
+  const publicPage = pathname === "/" && !signedIn;
 
   useEffect(() => {
-    beginPage(view ? `${pathname}:${view}` : pathname);
-  }, [pathname, view]);
+    beginPage(publicPage ? "/welcome" : view ? `${pathname}:${view}` : pathname);
+  }, [pathname, view, publicPage]);
 
-  useEffect(() => {
-    const page = PAGE_TITLES[pathname] || (signedIn ? "Portfolio" : "Sign in");
-    document.title = `${page} — Holdings`;
-  }, [pathname, signedIn]);
+  const name = publicPage
+    ? "Track what you own in Iran's markets"
+    : PAGE_TITLES[pathname] || (signedIn ? "Portfolio" : "Sign in");
+  const title = `${t(name)} — Holdings`;
+  useEffect(() => { document.title = title; }, [title]);
 
   return null;
 }
 
 export default function App() {
   const [user, setUser] = useState(null);
-  const [ready, setReady] = useState(false);
+  // A browser that never signed in has nothing to restore, so the public page is
+  // the first thing it draws. Any other waits to learn whether it is a member.
+  const [ready, setReady] = useState(() => !mayHaveSession());
   const [notice, setNotice] = useState("");
   const [offline, setOffline] = useState(false);
-  // Errors say which member hit them, by id only (never the email). A no-op
-  // when Sentry was never initialised, i.e. no VITE_SENTRY_DSN at build time.
-  useEffect(() => { Sentry.setUser(user?.id ? { id: String(user.id) } : null); }, [user]);
+  useEffect(() => { setErrorUser(user?.id); }, [user]);
   const [offlineAvailable, setOfflineAvailable] = useState(false);
 
   useEffect(() => {
@@ -150,6 +137,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (mayHaveSession()) {
+      // Most likely a member: fetch the app while the session is being checked.
+      loadSignedIn().catch(() => {});
+      languageReady();
+    }
     (async () => {
       try {
         // `restoreSession` RESOLVES with null when there is no session rather
@@ -186,7 +178,7 @@ export default function App() {
   if (!ready) return <Loading testId="app-boot" />;
 
   if (offline) {
-    return <OfflinePortfolio available={offlineAvailable} onSignOut={async () => {
+    return <Suspense fallback={<Loading testId="app-boot" />}><OfflinePortfolio available={offlineAvailable} onSignOut={async () => {
       auth.logout();
       await clearMobileData();
       setUser(null);
@@ -204,7 +196,7 @@ export default function App() {
       } catch {
         throw new Error("Still offline. Your saved portfolio remains available.");
       }
-    }} />;
+    }} /></Suspense>;
   }
 
   const onAuthed = (profile) => {
@@ -221,19 +213,20 @@ export default function App() {
             {translate(notice)}
           </p>
         )}
+        <Suspense fallback={<Loading testId="route-loading" />}>
         <Routes>
+          {/* Not in the mobile app, which people install to sign in, and not to
+              someone whose session just ended: both want the form. */}
+          {!isNative && !notice && <Route path="/" element={<Landing />} />}
           {/* A privacy policy nobody can read without an account is not a
               privacy policy. The signed-out tree was a single catch-all, so
-              /privacy and /terms both answered with the sign-in form -- which
-              is also why `Legal`'s signed-out branch, and its "Back to sign in"
-              link, had never once rendered. */}
+              /privacy and /terms both answered with the sign-in form. */}
           <Route path="/privacy" element={<Legal kind="privacy" />} />
           <Route path="/terms" element={<Legal kind="terms" />} />
           <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/verify-email" element={<VerifyEmail />} />
           {/* Real routes, not just a catch-all: /signup is a URL you can hand
-              someone, and `Legal`'s "Back to sign in" link targets /login,
-              which previously resolved only by accident. */}
+              someone. */}
           <Route
             path="/login"
             element={<AuthRoute mode="login" onAuthed={onAuthed} />}
@@ -244,6 +237,7 @@ export default function App() {
           />
           <Route path="*" element={<LoginRedirect />} />
         </Routes>
+        </Suspense>
       </BrowserRouter>
     );
   }
@@ -251,82 +245,9 @@ export default function App() {
   return (
     <BrowserRouter>
       <RouteTitle signedIn />
-      <PortfolioProvider key={user.id} enabled>
-        <Suspense fallback={<Loading testId="route-loading" />}>
-          <Routes>
-            <Route path="/reset-password" element={<ResetPassword />} />
-            <Route path="/verify-email" element={<VerifyEmail />} />
-            {/* A signed-in visitor has no business on the auth card -- and one
-                lands here whenever sign-in did not rewrite the URL. */}
-            <Route path="/login" element={<Navigate to="/" replace />} />
-            <Route path="/signup" element={<Navigate to="/" replace />} />
-            <Route
-              element={
-                <Shell
-                  user={user}
-                  onLogout={() => setUser(null)}
-                  onUserChange={setUser}
-                />
-              }
-            >
-              {/* Inside the shell: these are reached from the footer of every
-                  page, and rendering them outside it dropped a signed-in reader
-                  onto a bare page whose only way out said "Back to sign in". */}
-              <Route path="/privacy" element={<Legal kind="privacy" authed />} />
-              <Route path="/terms" element={<Legal kind="terms" authed />} />
-              <Route element={<HoldingsGate user={user} />}>
-                <Route index element={<PortfolioDestination user={user} />} />
-                <Route path="/activity" element={<ActivityDestination />} />
-                <Route path="/research" element={<ResearchDestination />} />
-                <Route path="/explore" element={<LegacyRedirect to="/research?view=companies" />} />
-                <Route path="/compare" element={<CompareDestination />} />
-                <Route path="/risk" element={<LegacyRedirect to="/compare" />} />
-                <Route path="/markets" element={<MarketsRedirect />} />
-                <Route path="/guidance" element={<LegacyRedirect to="/compare" />} />
-                <Route path="/optimal" element={<LegacyRedirect to="/compare" />} />
-                <Route path="/universe" element={<LegacyRedirect to="/compare" />} />
-                <Route path="/best-overall" element={<LegacyRedirect to="/compare" />} />
-                <Route path="/onboarding" element={<Onboarding />} />
-                <Route path="/ledger" element={<LegacyRedirect to="/activity" />} />
-                <Route path="/family" element={<LegacyRedirect to="/?view=breakdown" />} />
-                <Route path="/breakdown" element={<LegacyRedirect to="/?view=breakdown" />} />
-                <Route path="/comparison" element={<LegacyRedirect to="/compare" />} />
-                <Route path="/prices" element={<LegacyRedirect to="/research?view=companies" />} />
-                <Route path="/ops" element={<Ops user={user} />} />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Route>
-            </Route>
-          </Routes>
-        </Suspense>
-      </PortfolioProvider>
+      <Suspense fallback={<Loading testId="app-boot" />}>
+        <SignedIn user={user} onLogout={() => setUser(null)} onUserChange={setUser} />
+      </Suspense>
     </BrowserRouter>
   );
-}
-
-export { hasAnyHoldings } from "./holdingsGate.js";
-
-// One gate for both directions: empty accounts belong on onboarding, and an
-// account that already has holdings should not sit on "Add your first holding"
-// because they bookmarked the URL or signed in from a deep link. The old guard
-// lived only on `/`, so signing in at `/ledger` skipped onboarding entirely.
-function HoldingsGate({ user }) {
-  const { pathname } = useLocation();
-  const { accounts, loading, error } = usePortfolio();
-  const onOnboarding = pathname === "/onboarding";
-  const exempt = pathname === "/ops" && user?.role === "admin";
-
-  if (loading || exempt) return <Outlet />;
-
-  const hasHoldings = hasAnyHoldings(accounts);
-
-  if (!error) {
-    if (!hasHoldings && !onOnboarding) {
-      return <Navigate to="/onboarding" replace />;
-    }
-    if (hasHoldings && onOnboarding) {
-      return <Navigate to="/" replace />;
-    }
-  }
-
-  return <Outlet />;
 }

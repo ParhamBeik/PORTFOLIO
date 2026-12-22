@@ -133,6 +133,10 @@ async function refreshAccessToken() {
     return post(csrf);
   })
     .then(async (res) => {
+      // The server says there is no session behind this browser's hint. Forget
+      // the hint, or every later visit waits for the same refusal before it can
+      // draw anything. Only on a 401: a 5xx says nothing about the session.
+      if (res.status === 401) setSessionHint(false);
       if (!res.ok) return null;
       const data = await res.json();
       auth.tokens = data;
@@ -147,8 +151,9 @@ async function refreshAccessToken() {
 
 // Resolves null without touching the network when this browser has never held a
 // session. `App.jsx` already treats null as "anonymous", which is a normal state.
+export const mayHaveSession = () => isNative || hasSessionHint();
 export const restoreSession = () =>
-  (isNative || hasSessionHint() ? refreshAccessToken() : Promise.resolve(null));
+  (mayHaveSession() ? refreshAccessToken() : Promise.resolve(null));
 
 export async function logoutSession(allDevices = false) {
   try {

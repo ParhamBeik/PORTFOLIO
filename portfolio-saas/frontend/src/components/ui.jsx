@@ -6,6 +6,7 @@
 // hyphenated, e.g. "dashboard-total", "optimal-window-tabs".
 
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useT } from "../i18n.js";
 import { serverText } from "../format.js";
 
@@ -216,28 +217,34 @@ const DISABLED_DIM = "disabled:cursor-not-allowed disabled:opacity-60";
 // layout jumping. 14px from `sm` up, where no browser does that.
 const FIELD = "min-h-10 rounded-md border border-border bg-panel-2 px-2.5 py-1.5 text-base text-text sm:min-h-8 sm:text-sm";
 
+// `-fill` on the two solid variants: white on the display accent is 3.64:1 and
+// white on the display green is 3.35:1, and this is the primary call to action
+// on every screen including the sign-in page.
+const BUTTON_STYLES = {
+  primary: "bg-[var(--c-accent-fill)] text-white hover:opacity-90 border-transparent",
+  success: "bg-[var(--c-good-fill)] text-white hover:opacity-90 border-transparent",
+  ghost: "bg-panel-2 text-text hover:bg-border border-border",
+  danger: "bg-transparent text-[var(--c-critical-text)] hover:bg-panel-2 border-transparent",
+  link: "bg-transparent text-[var(--c-accent-text)] underline underline-offset-2 border-transparent px-1 py-0",
+};
+
+// 40px tall on a phone (a finger-sized target), 32px from `sm` up.
+const buttonClass = (variant, className) =>
+  `inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${variant === "link" ? "" : "min-h-10 sm:min-h-8"} ${DISABLED_DIM} ${BUTTON_STYLES[variant]} ${className}`;
+
 export function Button({ variant = "ghost", className = "", children, ...props }) {
   const t = useT();
-  // `-fill` on the two solid variants: white on the display accent is 3.64:1 and
-  // white on the display green is 3.35:1, and this is the primary call to action
-  // on every screen including the sign-in page.
-  const styles = {
-    primary: "bg-[var(--c-accent-fill)] text-white hover:opacity-90 border-transparent",
-    success: "bg-[var(--c-good-fill)] text-white hover:opacity-90 border-transparent",
-    ghost: "bg-panel-2 text-text hover:bg-border border-border",
-    danger: "bg-transparent text-[var(--c-critical-text)] hover:bg-panel-2 border-transparent",
-    link: "bg-transparent text-[var(--c-accent-text)] underline underline-offset-2 border-transparent px-1 py-0",
-  };
   return (
-    <button
-      type="button"
-      // 40px tall on a phone (a finger-sized target), 32px from `sm` up.
-      className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${variant === "link" ? "" : "min-h-10 sm:min-h-8"} ${DISABLED_DIM} ${styles[variant]} ${className}`}
-      {...props}
-    >
+    <button type="button" className={buttonClass(variant, className)} {...props}>
       {t(children)}
     </button>
   );
+}
+
+/** Goes to another page but reads as a button. */
+export function ButtonLink({ variant = "ghost", className = "", children, ...props }) {
+  const t = useT();
+  return <Link className={buttonClass(variant, className)} {...props}>{t(children)}</Link>;
 }
 
 export function Select({ label, className = "", ...props }) {
