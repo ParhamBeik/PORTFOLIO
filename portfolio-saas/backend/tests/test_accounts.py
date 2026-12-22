@@ -1304,6 +1304,8 @@ PUBLIC_ROUTES = {
     # the view only writes whitelisted page labels and resolvable API routes
     # into hourly counters, and has its own per-IP throttle (`perf_client`).
     "api/perf/client/",
+    # Opens the read-only example for people with no account; 404 unless DEMO_ENABLED is on.
+    "api/auth/demo/",
     # Server-to-server feed for the News Intelligence app, which has no user JWT.
     # Gated by a constant-time X-News-Service-Key check; 403 when the key is unset.
     "api/marketdata/shared-series/",
