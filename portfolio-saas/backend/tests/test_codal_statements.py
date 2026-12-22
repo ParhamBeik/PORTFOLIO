@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from django.conf import settings
+from django.core.cache import cache
 from rest_framework.test import APIClient
 
 from marketdata.codal_parsers import ParsedDocument
@@ -724,7 +725,32 @@ def test_figures_proven_by_the_previous_reader_stay_visible(make_user):
     _persist_parsed(report, artifact, ParsedDocument(facts=_parse()))
     client = APIClient()
     client.force_authenticate(user=make_user())
-    assert client.get("/api/explore/stocks/فولاد/").data["financial_metrics"]["status"] == "verified"
+    def shown():
+        cache.clear()
+        return client.get("/api/explore/stocks/فولاد/").data["financial_metrics"]["status"]
+
+    assert shown() == "verified"
+    # The new reader finished this filing and proved nothing: the old figures go.
+    CodalReport.objects.update(
+        parser_version=settings.CODAL_STATEMENT_PARSER_VERSION, status=CodalReport.Status.NEEDS_REVIEW,
+    )
+    assert shown() == "unavailable_unverified"
+
+
+@pytest.mark.django_db
+def test_archived_notices_are_asked_for_again_at_a_bounded_pace(monkeypatch, settings):
+    from marketdata.codal_storage import refetch_budget_left
+
+    settings.CODAL_NOTICE_REFETCH_PER_HOUR = 1
+    cache.clear()
+    fetched = _serve(monkeypatch, {"": OPINION, "1": INTERIM, "0": INTERIM_BALANCE})
+    monkeypatch.setattr(codal_pipeline, "load_artifact", lambda artifact: ERROR_PAGE)
+    announcement = _filing("bounded")
+    codal_pipeline.extract_report(announcement.pk)
+    fetched.clear()
+    codal_pipeline.extract_report(announcement.pk)
+    assert len(fetched) == 1 and refetch_budget_left() <= 0
+    assert CodalArtifact.objects.filter(error_code="notice_refetch_paced").exists()
 
 
 @pytest.mark.django_db
@@ -739,7 +765,7 @@ def test_a_filing_codal_answers_with_an_error_waits_before_the_next_try(monkeypa
     monkeypatch.setattr(tasks, "_queue_slots", lambda *a: (10, 0))
     sent = []
     monkeypatch.setattr(tasks, "_dispatch_codal_ids", lambda ids, slots: sent.append(list(ids)) or len(ids))
-    for code, error in (("error-page", "origin_error_page@codal.ir"), ("timeout", "ReadTimeout@codal.ir")):
+    for code, error in (("error-page", "origin_error_page@codal.ir"), ("paced", "notice_refetch_paced"), ("timeout", "ReadTimeout@codal.ir")):
         report = CodalReport.objects.create(
             announcement=_filing(code), status=CodalReport.Status.BLOCKED_NETWORK,
         )
@@ -749,7 +775,31 @@ def test_a_filing_codal_answers_with_an_error_waits_before_the_next_try(monkeypa
         )
     waiting = CodalAnnouncement.objects.get(code="error-page").pk
     other = CodalAnnouncement.objects.get(code="timeout").pk
+    paced = CodalAnnouncement.objects.get(code="paced").pk
+    monkeypatch.setattr(codal_storage, "refetch_budget_left", lambda: 0)
     tasks.queue_codal_extractions()
-    CodalReport.objects.update(updated_at=timezone.now() - timedelta(days=8))
+    assert sent.pop() == [other]
+    monkeypatch.setattr(codal_storage, "refetch_budget_left", lambda: 5)
+    CodalReport.objects.update(updated_at=timezone.now() - timedelta(days=2))
     tasks.queue_codal_extractions()
-    assert sent[0] == [other] and set(sent[1]) == {waiting, other}
+    assert set(sent.pop()) == {waiting, other, paced}
+    # Once archived as an error page, it waits the longer time.
+    CodalArtifact.objects.filter(error_code__startswith="origin_error").update(s3_key="old")
+    tasks.queue_codal_extractions()
+    assert set(sent.pop()) == {other, paced}
+
+
+@pytest.mark.django_db
+def test_the_cleanup_keeps_statement_readings_that_are_still_shown():
+    from marketdata.models import CodalExtraction
+    from marketdata.tasks import prune_superseded_codal_and_runs
+
+    report = CodalReport.objects.create(announcement=_filing("cleanup"))
+    artifact = CodalArtifact.objects.create(report=report, kind=CodalArtifact.Kind.HTML, source_url=SOURCE)
+    versions = {"2", settings.CODAL_PARSER_VERSION, *settings.CODAL_STATEMENT_SHOWN_VERSIONS}
+    for version in versions:
+        CodalExtraction.objects.create(
+            report=report, artifact=artifact, checksum_sha256="0" * 64, parser_version=version,
+        )
+    prune_superseded_codal_and_runs()
+    assert set(CodalExtraction.objects.values_list("parser_version", flat=True)) == versions - {"2"}

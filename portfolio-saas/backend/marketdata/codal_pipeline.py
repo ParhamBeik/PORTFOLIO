@@ -41,6 +41,7 @@ from .codal_storage import (
     CodalBlockedStorage,
     _absolute_url,
     download_artifact,
+    claim_refetch,
     is_origin_notice,
     load_artifact,
     store_artifact,
@@ -108,6 +109,8 @@ def _fetch_artifact(report, kind, source_url):
             # Failed its own content check -- a property of the document.
             # A re-parse must not fetch 83k rejected attachments again.
             return artifact, None
+        if artifact.s3_key:
+            claim_refetch()
         # No quota reservation. These bytes come from codal.ir, not from the
         # metered provider -- charging them to the BrsApi archive budget spent
         # ~1,000 requests/day of somebody else's allowance and, on a day when

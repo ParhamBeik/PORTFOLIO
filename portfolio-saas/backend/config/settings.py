@@ -682,8 +682,14 @@ CODAL_HTTP_PROXY = os.getenv("CODAL_HTTP_PROXY", "") or IRAN_EGRESS_PROXY
 # and one probe per cooldown notices when it comes back.
 CODAL_ORIGIN_FAILURE_THRESHOLD = int(os.getenv("CODAL_ORIGIN_FAILURE_THRESHOLD", "10"))
 CODAL_ORIGIN_COOLDOWN_SECONDS = int(os.getenv("CODAL_ORIGIN_COOLDOWN_SECONDS", "900"))
-# How long a filing waits after Codal answered it with its own error page.
-CODAL_ERROR_PAGE_RETRY_SECONDS = int(os.getenv("CODAL_ERROR_PAGE_RETRY_SECONDS", str(7 * 86400)))
+# How long a filing waits after Codal answered it with its own error page. Short,
+# because a site-wide fault answers every filing of the day that way.
+CODAL_ERROR_PAGE_RETRY_SECONDS = int(os.getenv("CODAL_ERROR_PAGE_RETRY_SECONDS", str(86400)))
+# The same wait for a filing that was archived as such a page long ago, and how
+# many of those are asked for again per hour. New filings must not queue behind
+# them, and a burst is what makes Codal answer with its CAPTCHA.
+CODAL_NOTICE_REFETCH_RETRY_SECONDS = int(os.getenv("CODAL_NOTICE_REFETCH_RETRY_SECONDS", str(7 * 86400)))
+CODAL_NOTICE_REFETCH_PER_HOUR = int(os.getenv("CODAL_NOTICE_REFETCH_PER_HOUR", "120"))
 
 # Direct discovery from codal.ir's own search (docs/CODAL-DIRECT-MIGRATION.md).
 # Phase 1 is SHADOW mode: it fills CodalLetter/CodalDiscoveryDay only and never

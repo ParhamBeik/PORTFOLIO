@@ -301,11 +301,11 @@ def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidate
     ]
     # The V2 balance sheet prints two sides next to each other, assets then
     # liabilities, each with its own label column. A label column is headed by
-    # neither a period nor a percentage.
+    # neither a period, a percentage nor a note number.
     label_columns = [1] + [
         column for column, heads in header.items()
         if not any(h.get("periodEndToDate") for h in heads)
-        and not any("درصد" in str(h.get("value") or "") for h in heads)
+        and not any(word in str(h.get("value") or "") for h in heads for word in ("درصد", "یادداشت"))
     ]
     sides = {}
     for column in current:

@@ -30,6 +30,7 @@ from .models import (
     CodalAnnouncement,
     CodalArtifact,
     CodalCandidateFact,
+    CodalReport,
     CodalVerification,
     DailyStockHistory,
     MarketCandle,
@@ -211,6 +212,22 @@ def _latest_statement_reports(symbol, start, end):
     return latest
 
 
+def _current_readings(report, by_extraction):
+    """The newest reader's figures for `report`, or an older one's until it has run.
+
+    The previous version stays on screen while a new one works through the
+    archive. Once the new one has finished this filing its word is final, also
+    when that word is "not proven".
+    """
+    newest = settings.CODAL_STATEMENT_PARSER_VERSION
+    ours = [facts for facts in by_extraction.values()
+            if facts[0].extraction.parser_version == newest]
+    finished = report.parser_version == newest and report.status in (
+        CodalReport.Status.PARSED, CodalReport.Status.NEEDS_REVIEW, CodalReport.Status.UNSUPPORTED,
+    )
+    return ours if ours or finished else list(by_extraction.values())
+
+
 def _income_statements(symbol, start, end, *, latest=None):
     """One issuer filing per period and scope; a newer unverified filing wins."""
     if latest is None:
@@ -231,7 +248,7 @@ def _income_statements(symbol, start, end, *, latest=None):
         if report is None:
             continue
         readings = []
-        for facts in candidates[report.pk].values():
+        for facts in _current_readings(report, candidates[report.pk]):
             by_code = {fact.fact_code: fact for fact in facts}
             first = facts[0]
             scope = "consolidated" if consolidated else "standalone"
@@ -316,7 +333,7 @@ def _balance_sheets(symbol, start, end, *, latest=None):
         if report is None:
             continue
         readings = []
-        for facts in candidates[report.pk].values():
+        for facts in _current_readings(report, candidates[report.pk]):
             by_code = {fact.fact_code: fact for fact in facts}
             first = facts[0]
             scope = "consolidated" if consolidated else "standalone"

@@ -15,6 +15,8 @@ from urllib.parse import urljoin, urlsplit
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
+from django.utils import timezone
 
 from .codal_parsers import looks_like_html
 
@@ -152,6 +154,26 @@ def _is_challenge(content):
 def is_origin_notice(content):
     """Whether these bytes are Codal's own notice rather than a filing."""
     return _is_challenge(content) or bool(_ERROR_PAGE.search(content[:20000]))
+
+
+#: `error_code` of an archived notice whose turn to be fetched again has not come.
+REFETCH_PACED = "notice_refetch_paced"
+
+
+def _refetch_key():
+    return f"codal:notice_refetch:{timezone.now():%Y%m%d%H}"
+
+
+def refetch_budget_left():
+    return settings.CODAL_NOTICE_REFETCH_PER_HOUR - int(cache.get(_refetch_key()) or 0)
+
+
+def claim_refetch():
+    """Take one of this hour's requests for a document archived as a notice."""
+    key = _refetch_key()
+    cache.add(key, 0, timeout=7200)
+    if cache.incr(key) > settings.CODAL_NOTICE_REFETCH_PER_HOUR:
+        raise CodalBlockedNetwork(REFETCH_PACED)
 
 
 def _record_origin_success():
