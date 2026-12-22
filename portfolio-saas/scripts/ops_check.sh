@@ -53,6 +53,11 @@ for d in /var/backups/portfolio /var/backups/bama; do
   [[ -n "$(find "$d" -name "daily-*.dump.enc" -mmin -2160 -size +0c 2>/dev/null | head -1)" ]] || failures+=("no fresh backup in $d")
 done
 
+# The off-server copy (offsite_backup.sh). Silent until it has succeeded once,
+# so a server where it was never set up does not alert.
+offsite_ok=/var/backups/portfolio/offsite-last-ok
+[[ ! -e "${offsite_ok}" || -n "$(find "${offsite_ok}" -mmin -2880)" ]] || failures+=("no off-server backup copy for 48 hours")
+
 if ((${#failures[@]})); then
   # host_alert.py reads the ALERT_* keys from the env file. This used to curl
   # "${ALERT_WEBHOOK_URL:-}" straight from its own environment, which cron
