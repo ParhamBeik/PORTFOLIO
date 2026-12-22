@@ -645,6 +645,9 @@ export const snapshots = (days = 30, account = null, basis = null, { includeReal
   return api(url);
 };
 
+/** The shared `{asset_key: unit price}` map: Rial for a stock, Toman otherwise. */
+export const latestPrices = () => api("/api/prices/latest/");
+
 // `days` is a calendar window, not a row count: the warehouse prints about one
 // row a day but the live fallback ticks every two minutes, so a row cap meant
 // the same number bought a year of one asset and half a day of another.
