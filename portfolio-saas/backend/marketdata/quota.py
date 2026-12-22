@@ -133,6 +133,8 @@ REASON_BUCKET_EXHAUSTED = "bucket_exhausted"
 REASON_LIVE_RESERVED = "live_reserved"
 REASON_ARCHIVE_PACED = "archive_paced"
 REASON_PROVIDER_OBSERVATION = "provider_observation_pending"
+#: The rolling 5-minute window is full (or its shared counter is unreachable).
+REASON_WINDOW_LIMITED = "window_limited"
 
 #: Refusals that mean "wait, and try again shortly" rather than "the wallet is
 #: spent". The distinction is the whole point:
@@ -154,10 +156,14 @@ REASON_PROVIDER_OBSERVATION = "provider_observation_pending"
 #: `breaker_open` joined on 2026-10-13: only a meter-confirmed trip latches to
 #: rollover (`plan_blocked`); every other trip reopens within minutes.
 #:
+#: `window_limited` joined on 2026-12-22. The 5-minute window raised with the
+#: default reason, so a wait of minutes was read as an empty wallet: one burst
+#: parked 3,126 stock fetches until the next day with 8,800 requests unspent.
+#:
 #: `plan_blocked` and `bucket_exhausted` remain day-scoped.
 PACING_REASONS = frozenset({
     REASON_ARCHIVE_PACED, REASON_LIVE_RESERVED, REASON_PROVIDER_OBSERVATION,
-    REASON_BREAKER_OPEN,
+    REASON_BREAKER_OPEN, REASON_WINDOW_LIMITED,
 })
 
 
@@ -683,7 +689,8 @@ def _check_and_record_window(bucket=OTHER):
             if current_count < 0:
                 raise QuotaExhausted(
                     f"5-minute window limit reached for {bucket} "
-                    f"({window_limit}/{window_limit} req)."
+                    f"({window_limit}/{window_limit} req).",
+                    reason=REASON_WINDOW_LIMITED,
                 )
             return current_count
         except QuotaExhausted:
@@ -695,7 +702,10 @@ def _check_and_record_window(bucket=OTHER):
         # A per-process window multiplies the real allowance by the number of
         # workers. Backfill can wait; it must not be the reason live fetches get
         # refused by the provider. Tests run single-process and switch this off.
-        raise QuotaExhausted("Shared window limiter unavailable; archive requests paused.")
+        raise QuotaExhausted(
+            "Shared window limiter unavailable; archive requests paused.",
+            reason=REASON_WINDOW_LIMITED,
+        )
 
     # ponytail: degraded per-process window assuming <=10 processes; the shared
     # Redis limiter is the real one, this only keeps live prices trickling.
@@ -707,7 +717,8 @@ def _check_and_record_window(bucket=OTHER):
     if len(window) >= local_limit:
         raise QuotaExhausted(
             f"Degraded local 5-minute window limit reached for {bucket} "
-            f"({len(window)}/{local_limit} req)."
+            f"({len(window)}/{local_limit} req).",
+            reason=REASON_WINDOW_LIMITED,
         )
     window.append(now)
     return len(window)
