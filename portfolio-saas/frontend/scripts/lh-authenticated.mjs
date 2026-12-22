@@ -84,7 +84,7 @@ try {
   const page = (await browser.pages())[0] || (await browser.newPage());
 
   console.log(`==> signing in at ${BASE}`);
-  await page.goto(BASE, { waitUntil: "domcontentloaded" });
+  await page.goto(new URL("/login", BASE).href, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="auth-email-input"]', { timeout: 30000 });
   await page.type('[data-testid="auth-email-input"]', EMAIL);
   await page.type('[data-testid="auth-password-input"]', PASSWORD);

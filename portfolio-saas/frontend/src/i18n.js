@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import FA from "./i18n.fa.js";
+import PUBLIC_FA from "./i18n.fa.public.js";
 
 /**
  * Persian (RTL) and English. English text is the key: a string with no
@@ -14,16 +14,22 @@ const KEY = "lang";
 const listeners = new Set();
 
 function initial() {
+  // Not a browser (the node test runner): there is no reader to choose for.
+  if (typeof document === "undefined") return "en";
   try {
     const saved = localStorage.getItem(KEY);
     if (saved === "fa" || saved === "en") return saved;
+    // Persian first. The exception is a browser that already held a session
+    // (api.js SESSION_HINT) before this default existed: it was following the
+    // browser's language, and a member's screens must not change language on
+    // their own. Written down so the answer stays the same on the next visit.
+    const member = localStorage.getItem("lattice_session") === "1";
+    const first = member && !(navigator.language || "").toLowerCase().startsWith("fa") ? "en" : "fa";
+    localStorage.setItem(KEY, first);
+    return first;
   } catch {
-    /* storage blocked: fall through */
+    return "fa"; // storage blocked
   }
-  // Follow the browser until the user picks: a Persian-language browser gets
-  // Persian, everything else (including test runners) English.
-  const nav = typeof navigator !== "undefined" ? navigator.language || "" : "";
-  return nav.toLowerCase().startsWith("fa") ? "fa" : "en";
 }
 
 let lang = initial();
@@ -35,8 +41,35 @@ function apply() {
 }
 apply();
 
-export function setLang(next) {
-  if (next === lang) return;
+// The app's own Persian is a quarter of the script a stranger would download,
+// so it is fetched when a page that needs it opens (`App.jsx`) or when someone
+// switches to Persian. Until then only the public page's words are here.
+let FA = PUBLIC_FA;
+let version = 0;
+let loading = null;
+
+const changed = () => {
+  version += 1;
+  listeners.forEach((fn) => fn());
+};
+
+/** Resolves once every Persian string is available. Never rejects: a failed
+ *  download leaves English text, which beats a page that will not open. */
+export function loadDictionary() {
+  loading ||= import("./i18n.fa.js").then(
+    (m) => {
+      FA = { ...PUBLIC_FA, ...m.default };
+      changed();
+    },
+    () => { loading = null; }
+  );
+  return loading;
+}
+
+/** What a page must wait for before it can be drawn in the current language. */
+export const languageReady = () => (lang === "fa" ? loadDictionary() : Promise.resolve());
+
+function switchTo(next) {
   lang = next;
   try {
     localStorage.setItem(KEY, next);
@@ -44,7 +77,15 @@ export function setLang(next) {
     /* not persisted, still applied */
   }
   apply();
-  listeners.forEach((fn) => fn());
+  changed();
+}
+
+export function setLang(next) {
+  if (next === lang) return;
+  // Words first, then the switch: charts and memoised labels are rebuilt once,
+  // when the language changes, so they must find every word already there.
+  if (next === "fa" && FA === PUBLIC_FA) loadDictionary().then(() => switchTo(next));
+  else switchTo(next);
 }
 
 const subscribe = (fn) => {
@@ -52,7 +93,11 @@ const subscribe = (fn) => {
   return () => listeners.delete(fn);
 };
 
-export const useLang = () => useSyncExternalStore(subscribe, () => lang, () => lang);
+export function useLang() {
+  // The version, not the language: new words must redraw the page too.
+  useSyncExternalStore(subscribe, () => version, () => version);
+  return lang;
+}
 
 /**
  * Translate an English UI string; anything that is not a string passes through.

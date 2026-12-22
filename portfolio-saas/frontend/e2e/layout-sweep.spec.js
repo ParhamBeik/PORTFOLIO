@@ -274,3 +274,80 @@ test("a portfolio emptied to zero keeps its history; a new one gets the first-st
   await page.reload();
   await expect(page.getByTestId("dashboard-empty-portfolio")).toBeVisible();
 });
+
+/** Latin words a reader can see. The app's name is the one allowed. */
+const latinWords = (page) =>
+  page.evaluate(() => {
+    const found = new Set();
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const el = n.parentElement;
+      if (!el || el.closest("script, style, .sr-only, [aria-hidden=true]") || !el.offsetParent) continue;
+      if (/[A-Za-z]{3,}/.test(n.textContent)) found.add(n.textContent.trim());
+    }
+    return [...found].filter((s) => s !== "Holdings");
+  });
+
+test.describe("a stranger's first visit", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  const closed = (page, seen = []) =>
+    page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      seen.push(path);
+      return path === "/api/auth/registration/"
+        ? route.fulfill({ status: 200, contentType: "application/json", body: '{"registration_open":false,"self_service_reset":false,"contact_email":""}' })
+        : route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
+    });
+
+  test("opens in Persian with no request for a session, and no sign-up button", async ({ page }) => {
+    const seen = [];
+    await closed(page, seen);
+    await page.setViewportSize({ width: 393, height: 852 });
+    await page.goto("/");
+    await expect(page.getByTestId("landing")).toBeVisible();
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(page.getByTestId("landing-registration")).not.toBeEmpty();
+    await expect(page.getByTestId("landing-signup")).toHaveCount(0);
+    expect(seen).not.toContain("/api/token/refresh/");
+    expect(await latinWords(page)).toEqual([]);
+
+    await page.getByTestId("lang-toggle").click();
+    await expect(page.locator("html")).toHaveAttribute("dir", "ltr");
+    await expect(page.getByTestId("landing-signin")).toHaveText("Sign in");
+  });
+
+  test("draws the page while the server never answers", async ({ page }) => {
+    await page.route("**/api/**", () => {}); // held open for good
+    await page.goto("/");
+    await expect(page.getByTestId("landing-signin")).toBeVisible();
+  });
+
+  test("an ended session is asked about once, not on every visit", async ({ page }) => {
+    const seen = [];
+    await closed(page, seen);
+    await page.goto("/login");
+    await page.evaluate(() => localStorage.setItem("lattice_session", "1"));
+    await page.goto("/");
+    await expect(page.getByTestId("landing")).toBeVisible();
+    expect(seen).toContain("/api/token/refresh/");
+    seen.length = 0;
+    await page.reload();
+    await expect(page.getByTestId("landing")).toBeVisible();
+    expect(seen).not.toContain("/api/token/refresh/");
+  });
+
+  for (const width of WIDTHS) {
+    test(`the public page fits ${width}px in both languages`, async ({ page }) => {
+      await closed(page);
+      await page.setViewportSize({ width, height: 860 });
+      await page.goto("/");
+      for (const dir of ["rtl", "ltr"]) {
+        await expect(page.locator("html")).toHaveAttribute("dir", dir);
+        const { scrollWidth, offenders } = await overflow(page, width);
+        expect(scrollWidth, `${dir}: ${offenders.join("; ")}`).toBeLessThanOrEqual(width);
+        if (dir === "rtl") await page.getByTestId("lang-toggle").click();
+      }
+    });
+  }
+});

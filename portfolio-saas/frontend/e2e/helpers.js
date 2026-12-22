@@ -26,7 +26,7 @@ export async function appReachable(request) {
  * @returns {'ok'|'error'|'timeout'}
  */
 export async function login(page, { email, password } = e2eCreds() || {}) {
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByTestId("auth-email-input").waitFor({ state: "visible", timeout: 15000 });
   await page.getByTestId("auth-email-input").fill(email);
   await page.getByTestId("auth-password-input").fill(password);

@@ -52,16 +52,15 @@ export default function Legal({ kind, authed = false }) {
           </>
         )}
       </div>
-      {/* A signed-in reader reaches these from the footer of every page, so
-          "Back to sign in" would bounce them off their own session. Both targets
-          are now declared routes in their respective trees; /login used to
-          resolve only by falling through to the signed-out catch-all. */}
+      {/* A signed-in reader reaches these from the footer of every page,
+          so "/" is their portfolio; for everyone else it is the public page that
+          linked here. */}
       <Link
-        to={authed ? "/" : "/login"}
+        to="/"
         data-testid="legal-back-link"
         className="mt-6 inline-block rounded-md border border-border bg-panel-2 px-3 py-1.5 text-sm font-medium text-text hover:bg-border"
       >
-        {t(authed ? "Back to portfolio" : "Back to sign in")}
+        {t(authed ? "Back to portfolio" : "Back to home page")}
       </Link>
     </main>
   );
