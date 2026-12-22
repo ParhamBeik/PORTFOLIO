@@ -15,6 +15,7 @@ TIER3_CONTAINERS=(
   "portfolio-saas-celery_worker_archive-1"
 )
 SOFT_CPUS="0.25"
+SOFT_NANO=250000000
 
 mem_avail_mb="$(awk '/MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo)"
 read -r _total _used disk_avail_kb disk_use_pct _ < <(df -Pk / | awk 'NR==2 {print $2, $3, $4, $5}')
@@ -41,24 +42,47 @@ if [ -f "${STATE_FILE}" ]; then
   read -r prev_state green_streak < "${STATE_FILE}" || true
 fi
 
-save_orig_cpus() {
-  [ -f "${ORIG_CPU_FILE}" ] && return 0
-  : > "${ORIG_CPU_FILE}"
-  for cname in "${TIER3_CONTAINERS[@]}"; do
-    nano="$(docker inspect -f '{{.HostConfig.NanoCpus}}' "${cname}" 2>/dev/null || echo "")"
-    if [ -n "${nano}" ]; then
-      cpus="$(awk -v n="${nano}" 'BEGIN{if(n<=0) print "0"; else printf "%.2f", n/1000000000}')"
-      echo "${cname} ${cpus}" >> "${ORIG_CPU_FILE}"
-    fi
-  done
+# ORIG_CPU_FILE holds "NAME CONTAINER-ID NANOCPUS" for each limited container. The
+# id matters: a release replaces the containers, and the new ones start with their
+# own limits, so what was saved for the old ones no longer applies.
+save_orig_cpu() {
+  local cname="$1" id nano
+  read -r id nano < <(docker inspect -f '{{.Id}} {{.HostConfig.NanoCpus}}' "${cname}" 2>/dev/null) || return 1
+  [ -n "${nano}" ] || return 1
+  grep -qs "^${cname} ${id} " "${ORIG_CPU_FILE}" && return 0
+  # Already at our own limit but not in the file: left behind by an earlier
+  # failed restore. No worker is configured this low, so it means "no limit".
+  [ "${nano}" = "${SOFT_NANO}" ] && nano=0
+  { grep -sv "^${cname} " "${ORIG_CPU_FILE}" || true; echo "${cname} ${id} ${nano}"; } > "${ORIG_CPU_FILE}.new"
+  mv -f "${ORIG_CPU_FILE}.new" "${ORIG_CPU_FILE}"
 }
 
+# Put every limit back. One that fails is logged and stays in the file, and the
+# next run tries it again.
 restore_orig_cpus() {
-  if [ -f "${ORIG_CPU_FILE}" ]; then
-    while read -r cname cpus; do
-      [ -z "${cname}" ] && continue
-      docker update --cpus="${cpus}" "${cname}" >/dev/null 2>&1 || true
-    done < "${ORIG_CPU_FILE}"
+  local cname id nano now want left=""
+  [ -f "${ORIG_CPU_FILE}" ] || return 0
+  while read -r cname id nano; do
+    [ -n "${nano}" ] || continue
+    if ! now="$(docker inspect -f '{{.HostConfig.NanoCpus}}' "${id}" 2>&1)"; then
+      # Replaced by a release: nothing to put back. Any other error: try again.
+      case "${now}" in *[Nn]"o such "*) continue ;; esac
+    fi
+    # `docker update --cpus=0` succeeds and changes nothing (Docker treats 0 as
+    # "not given"), so "no limit" has to be every core of the machine.
+    want="${nano}"
+    [ "${want}" -gt 0 ] || want="$(( $(nproc) * 1000000000 ))"
+    docker update --cpus="$(awk -v n="${want}" 'BEGIN{printf "%.3f", n/1000000000}')" "${id}" >/dev/null 2>&1 || true
+    now="$(docker inspect -f '{{.HostConfig.NanoCpus}}' "${id}" 2>/dev/null || true)"
+    if [ "${now}" != "${want}" ]; then
+      echo "${TS_UTC} THROTTLE_RESTORE_FAILED target=${cname} nano_cpus=${now:-unknown} wanted=${want}"
+      left="${left}${cname} ${id} ${nano}"$'\n'
+    fi
+  done < "${ORIG_CPU_FILE}"
+  if [ -n "${left}" ]; then
+    printf '%s' "${left}" > "${ORIG_CPU_FILE}.new"
+    mv -f "${ORIG_CPU_FILE}.new" "${ORIG_CPU_FILE}"
+  else
     rm -f "${ORIG_CPU_FILE}"
   fi
 }
@@ -82,11 +106,11 @@ elif [ "${level}" = "SOFT" ]; then
     echo "STOPPED 0" > "${STATE_FILE}"
     exit 0
   fi
-  save_orig_cpus
   echo "SOFT 0" > "${STATE_FILE}"
   for cname in "${TIER3_CONTAINERS[@]}"; do
     running="$(docker inspect -f '{{.State.Running}}' "${cname}" 2>/dev/null || echo absent)"
-    if [ "${running}" = "true" ]; then
+    # Never limit a container whose own value could not be saved first.
+    if [ "${running}" = "true" ] && save_orig_cpu "${cname}"; then
       docker update --cpus="${SOFT_CPUS}" "${cname}" >/dev/null 2>&1 || true
     fi
   done
@@ -117,5 +141,6 @@ else
     fi
   else
     echo "OK 0" > "${STATE_FILE}"
+    restore_orig_cpus # only finds work after a failed restore
   fi
 fi

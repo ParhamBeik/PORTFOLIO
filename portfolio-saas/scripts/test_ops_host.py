@@ -7,6 +7,7 @@ socket on localhost. The tests that need flock/GNU tools run on Linux (CI).
 """
 import fcntl
 import importlib.util
+import json
 import os
 import shutil
 import socket
@@ -171,6 +172,130 @@ class Collector(Case):
         self.assertEqual(self.collect.run_source("tsetmc"), 3945)
         self.assertFalse((self.tmp / "tsetmc.fails").exists())
         self.assertGreater((self.tmp / "tsetmc.ok").stat().st_mtime, old)
+
+
+# Behaves like dockerd 29 where it matters: `update --cpus=0` succeeds and changes
+# nothing (moby daemon/container/container_unix.go: `if resources.NanoCPUs != 0`).
+FAKE_DOCKER = """#!/usr/bin/env python3
+import json, sys
+path = {path!r}
+data = json.load(open(path))
+cmd, ref = sys.argv[1], sys.argv[-1]
+if data["down"]:
+    sys.exit("Cannot connect to the Docker daemon")
+name = next((n for n, c in data["containers"].items() if ref in (n, c["id"])), None)
+if name is None:
+    sys.exit("Error: No such object: " + ref)
+box = data["containers"][name]
+if cmd == "inspect":
+    out = sys.argv[sys.argv.index("-f") + 1]
+    for key, value in (("{{.Id}}", box["id"]), ("{{.HostConfig.NanoCpus}}", box["nano"]),
+                       ("{{.State.Running}}", str(box["running"]).lower())):
+        out = out.replace(key, str(value))
+    print(out)
+elif cmd == "update":
+    if data["update_fails"]:
+        sys.exit("update failed")
+    cpus = float(next(a for a in sys.argv if a.startswith("--cpus=")).split("=")[1])
+    if cpus > 4:
+        sys.exit("range of CPUs is from 0.01 to 4.00")
+    box["nano"] = int(cpus * 1e9) or box["nano"]
+elif cmd in ("start", "stop"):
+    box["running"] = cmd == "start"
+json.dump(data, open(path, "w"))
+"""
+
+
+class ThrottleGuard(Case):
+    QUANT, ML = "portfolio-saas-celery_worker_quant-1", "bama-ml"
+    CODAL, ARCHIVE = "portfolio-saas-celery_worker_codal-1", "portfolio-saas-celery_worker_archive-1"
+
+    def setUp(self):
+        super().setUp()
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.tmp / "run").mkdir()
+        (self.tmp / "proc" / "pressure").mkdir(parents=True)
+        (self.tmp / "proc" / "meminfo").write_text("MemAvailable: 2000000 kB\n")
+        self.db = self.tmp / "docker.json"
+        self.write(down=False, update_fails=False, containers={
+            name: {"id": f"{name}-id1", "nano": nano, "running": True}
+            for name, nano in ((self.QUANT, 2200000000), (self.ML, 0), (self.CODAL, 0), (self.ARCHIVE, 0))})
+        for tool, body in (("docker", FAKE_DOCKER.replace("{path!r}", repr(str(self.db)))),
+                           ("df", "#!/bin/sh\necho Filesystem\necho /dev/vda1 100000000 78000000 22000000 78% /\n"),
+                           ("nproc", "#!/bin/sh\necho 4\n")):
+            (self.bin / tool).write_text(body)
+            (self.bin / tool).chmod(0o755)
+        # The guard has fixed paths; point a copy of it at this folder.
+        text = (HOST / "vps-throttle-guard.sh").read_text()
+        self.guard = self.tmp / "guard.sh"
+        self.guard.write_text(text.replace("/run/", f"{self.tmp}/run/").replace("/proc/", f"{self.tmp}/proc/"))
+
+    def read(self):
+        return json.loads(self.db.read_text())
+
+    def write(self, **changes):
+        data = self.read() if self.db.exists() else {}
+        self.db.write_text(json.dumps(data | changes))
+
+    def cpus(self):
+        return {name: box["nano"] / 1e9 for name, box in self.read()["containers"].items()}
+
+    def minutes(self, count, busy=False):
+        (self.tmp / "proc" / "pressure" / "io").write_text(f"some avg10=1 avg60={90 if busy else 1}.00 avg300=1 total=1\n")
+        out = ""
+        for _ in range(count):
+            result = subprocess.run(["bash", str(self.guard)], capture_output=True, text=True, timeout=30,
+                                    env={**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}"})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            out += result.stdout
+        return out
+
+    def test_a_container_without_a_limit_gets_every_core_back(self):
+        self.minutes(2, busy=True)
+        self.assertEqual(set(self.cpus().values()), {0.25})
+        self.minutes(3)
+        self.assertEqual(self.cpus(), {self.QUANT: 2.2, self.ML: 4, self.CODAL: 4, self.ARCHIVE: 4})
+        self.minutes(1, busy=True)
+        self.minutes(3)
+        self.assertEqual(self.cpus()[self.QUANT], 2.2)
+        self.assertEqual(self.cpus()[self.CODAL], 4)
+
+    def test_a_limit_left_behind_by_the_old_guard_is_not_taken_as_the_original(self):
+        containers = self.read()["containers"]
+        containers[self.CODAL]["nano"] = 250000000
+        self.write(containers=containers)
+        self.minutes(1, busy=True)
+        self.minutes(3)
+        self.assertEqual(self.cpus()[self.CODAL], 4)
+
+    def test_a_failed_restore_is_logged_and_tried_again(self):
+        for broken in ("update_fails", "down"):
+            with self.subTest(broken):
+                self.minutes(1, busy=True)
+                self.minutes(2)
+                self.write(**{broken: True})
+                self.assertIn(f"THROTTLE_RESTORE_FAILED target={self.CODAL}", self.minutes(1))
+                self.assertEqual(self.cpus()[self.CODAL], 0.25)
+                self.write(**{broken: False})
+                self.minutes(1)
+                self.assertEqual(self.cpus(), {self.QUANT: 2.2, self.ML: 4, self.CODAL: 4, self.ARCHIVE: 4})
+
+    def test_a_release_during_the_limit_restores_the_new_containers_own_values(self):
+        self.minutes(1, busy=True)
+        containers = self.read()["containers"]
+        containers[self.QUANT] = {"id": "quant-id2", "nano": 3000000000, "running": True}
+        self.write(containers=containers)
+        self.minutes(1, busy=True)
+        self.assertEqual(self.cpus()[self.QUANT], 0.25)
+        containers = self.read()["containers"]
+        containers[self.CODAL] = {"id": "codal-id2", "nano": 1500000000, "running": True}
+        self.write(containers=containers)
+        out = self.minutes(3)
+        self.assertEqual(self.cpus()[self.QUANT], 3, "limited after the release: its own value")
+        self.assertEqual(self.cpus()[self.CODAL], 1.5, "never limited: left alone")
+        self.assertNotIn("FAILED", out)
+        self.assertEqual([p.name for p in (self.tmp / "run").iterdir()], ["vps-throttle.state"])
 
 
 @unittest.skipUnless(LINUX, "needs flock and GNU tools")

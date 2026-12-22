@@ -18,7 +18,7 @@ Times are UTC, the server's clock. Tehran is 3 h 30 min ahead.
 
 | When | Job | What it does | Log |
 | --- | --- | --- | --- |
-| every minute | `vps-throttle-guard.sh` | Busy disk: limits four background workers to 0.25 CPU (state `SOFT`). Under 450 MB of memory, 85% disk or 4 GiB free: stops them (state `STOPPED`). Starts them again after three calm minutes. State: `/run/vps-throttle.state`. | `vps-throttle.log` |
+| every minute | `vps-throttle-guard.sh` | Busy disk: limits four background workers to 0.25 CPU (state `SOFT`). Under 450 MB of memory, 85% disk or 4 GiB free: stops them (state `STOPPED`). Undoes both after three calm minutes; a limit it cannot lift is logged as `THROTTLE_RESTORE_FAILED` and tried again every minute. State: `/run/vps-throttle.state`. | `vps-throttle.log` |
 | every minute | `scripts/ops_metrics.sh` | Records load, memory, disk and containers ([MONITORING.md](../../docs/MONITORING.md)). | `vps-metrics/` |
 | every 5 min | `scripts/watchdog_prices.sh` | Restarts the price workers when prices are over 15 min old, and sends a warning. | `portfolio-watchdog.log` |
 | hourly, minute 0 | `scripts/ops_check.sh` | Checks disk, services, backups and collectors, and sends a warning. | `portfolio-ops-check.log` |
@@ -198,13 +198,47 @@ backup runs. Every "undo" puts back the copy saved in step 0.
    ssh vps 'rm /etc/logrotate.d/portfolio-host'
    ```
 
-8. Check: every line should say `same`.
+8. Throttle guard: gives containers without a CPU limit all their cores back.
+   This does nothing while a limit is active; if it prints `busy`, try again later.
+
+   ```bash
+   ssh vps 'grep -q "^OK" /run/vps-throttle.state && install -m 755 /opt/apps/portfolio-repo/portfolio-saas/ops/host/vps-throttle-guard.sh /usr/local/sbin/vps-throttle-guard.sh || echo busy'
+   ```
+
+   Undo:
+
+   ```bash
+   ssh vps 'install -m 755 /root/host-ops-undo/vps-throttle-guard.sh /usr/local/sbin/vps-throttle-guard.sh'
+   ```
+
+9. Lift the limits the old guard left behind. See which containers are stuck
+   (250000000 means a quarter of one core):
+
+   ```bash
+   ssh vps 'docker inspect -f "{{.Name}} {{.HostConfig.NanoCpus}}" bama-ml portfolio-saas-celery_worker_codal-1 portfolio-saas-celery_worker_archive-1'
+   ```
+
+   On 2026-12-22 all three were. This frees them without a restart. It does not
+   depend on this change, so it can be run before the merge. A release also
+   fixes the two Portfolio workers, but not `bama-ml`, which belongs to Bama:
+
+   ```bash
+   ssh vps 'docker update --cpus=4 bama-ml portfolio-saas-celery_worker_codal-1 portfolio-saas-celery_worker_archive-1'
+   ```
+
+   Undo (back to a quarter core):
+
+   ```bash
+   ssh vps 'docker update --cpus=0.25 bama-ml portfolio-saas-celery_worker_codal-1 portfolio-saas-celery_worker_archive-1'
+   ```
+
+10. Check: every line should say `same`.
 
    ```bash
    portfolio-saas/ops/host/check_drift.sh
    ```
 
-The crontab, the guard, `app-release` and `vps-disk-watermark.sh` are unchanged.
+The crontab, `app-release` and `vps-disk-watermark.sh` are unchanged.
 
 ## Known, and left alone
 
