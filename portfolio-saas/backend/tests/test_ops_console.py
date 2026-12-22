@@ -2082,6 +2082,102 @@ def test_a_failed_summary_is_kept_for_the_next_day(alert_redis):
     assert alert_redis.hgetall(DIGEST_KEY)
 
 
+ALERT_MAIL = {
+    "ALERT_EMAIL_TO": "ops@example.test, second@example.test",
+    "EMAIL_HOST": "smtp.example.test",
+    "EMAIL_HOST_USER": "relay-user",
+    "EMAIL_HOST_PASSWORD": "relay-pass",
+    "DEFAULT_FROM_EMAIL": "alerts@example.test",
+    "ALERT_WEBHOOK_URL": "",
+    "ALERT_TELEGRAM_BOT_TOKEN": "",
+    "ALERT_TELEGRAM_CHAT_ID": "",
+}
+
+
+@override_settings(**ALERT_MAIL)
+def test_urgent_alert_is_emailed_once_and_redacted(alert_redis, mailoutbox):
+    from config.observability import notify, recent_alerts
+
+    cache.clear()
+    for age in (1200, 2100):  # details drift; the condition is the same one
+        notify("stale-prices", {"age_seconds": age}, dedupe_seconds=600, dedupe_key="stale-prices")
+    notify("odd-event", {"api_key": "abc123"}, dedupe_seconds=600)
+
+    assert [m.subject for m in mailoutbox] == ["[app] Prices frozen", "[app] Odd event"]
+    assert mailoutbox[0].to == ["ops@example.test", "second@example.test"]
+    assert mailoutbox[0].from_email == "alerts@example.test"
+    assert "No new price for 20 min while the market is open." in mailoutbox[0].body
+    assert "abc123" not in mailoutbox[1].body
+    assert all(a["delivered"] for a in recent_alerts())
+
+
+@override_settings(**ALERT_MAIL)
+def test_non_urgent_alerts_are_emailed_only_as_the_daily_summary(alert_redis, mailoutbox):
+    from config.observability import notify, send_alert_digest
+
+    cache.clear()
+    notify("queue-backlog", {"archive": 1200}, urgent=False)
+    assert mailoutbox == []
+    assert send_alert_digest() is True
+    assert send_alert_digest() is False  # cleared once delivered
+    assert [m.subject for m in mailoutbox] == ["[app] Daily summary"]
+    assert "archive 1,200" in mailoutbox[0].body
+
+
+@pytest.mark.parametrize("missing", [
+    {"ALERT_EMAIL_TO": ""},
+    {"EMAIL_HOST": "replace-with-smtp-host"},
+    {"EMAIL_HOST_PASSWORD": ""},
+    {"DEFAULT_FROM_EMAIL": "noreply@localhost"},
+])
+def test_half_filled_mail_account_is_no_channel(alert_redis, mailoutbox, caplog, missing):
+    from config.observability import notify
+
+    cache.clear()
+    with override_settings(**{**ALERT_MAIL, **missing}), caplog.at_level("WARNING", logger="config.observability"):
+        assert notify("stale-prices", {}, dedupe_seconds=600) is False
+    assert mailoutbox == []
+    assert "undelivered=1" in caplog.text
+    assert "Alert email failed" not in caplog.text
+
+
+@pytest.mark.parametrize("broken", ["webhook", "email"])
+def test_email_and_webhook_do_not_suppress_each_other(alert_redis, mailoutbox, broken):
+    from config.observability import notify, send_alert_digest
+
+    cache.clear()
+    mail_error = OSError("relay down") if broken == "email" else None
+    hook_error = OSError("hook down") if broken == "webhook" else None
+    with (
+        override_settings(**{**ALERT_MAIL, "ALERT_WEBHOOK_URL": "https://alerts.test/hook"}),
+        mock.patch("config.observability.requests.post", side_effect=hook_error) as post,
+        mock.patch("django.core.mail.send_mail", side_effect=mail_error) as send,
+    ):
+        assert notify("stale-prices", {}, dedupe_seconds=600) is True
+        notify("queue-backlog", {"archive": 1200}, urgent=False)
+        assert send_alert_digest() is True
+    assert (post.call_count, send.call_count) == (2, 2)
+
+
+@override_settings(**ALERT_MAIL)
+def test_failed_email_is_retried_and_never_logs_the_account(alert_redis, caplog):
+    import smtplib
+
+    from config.observability import DIGEST_KEY, notify, send_alert_digest
+
+    cache.clear()
+    refused = smtplib.SMTPAuthenticationError(535, b"relay-user rejected")
+    with mock.patch("django.core.mail.send_mail", side_effect=refused) as send:
+        assert notify("stale-prices", {}, dedupe_seconds=600) is False
+        assert notify("stale-prices", {}, dedupe_seconds=600) is False
+        notify("queue-backlog", {"archive": 1200}, urgent=False)
+        assert send_alert_digest() is False
+    assert send.call_count == 3  # a failed send releases its dedupe
+    assert alert_redis.hgetall(DIGEST_KEY)  # and the summary rolls into tomorrow
+    assert "status=535 err=SMTPAuthenticationError" in caplog.text
+    assert "relay-user" not in caplog.text
+
+
 @override_settings(ALERT_WEBHOOK_URL="https://alerts.test/hook")
 def test_a_condition_queued_for_the_summary_still_interrupts_once_urgent(alert_redis):
     """08:15 market shut -> digest; 08:30 open -> must interrupt, not wait 6h."""

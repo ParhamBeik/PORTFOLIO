@@ -179,6 +179,45 @@ def _send_telegram(token, chat_id, event, safe_details):
     _send_text(token, chat_id, f"🔴 {title}\n{text}")
 
 
+def _email_recipients():
+    """Who gets warning emails; [] unless the whole mail account is filled in.
+
+    Mirrors `email_missing` in scripts/host_alert.py, so the app and the host
+    agree on when email is on: a half-filled env file must read as "no channel",
+    not as a channel that fails on every alert.
+    """
+    if settings.EMAIL_HOST in {"", "localhost", "127.0.0.1", "replace-with-smtp-host"}:
+        return []
+    if settings.DEFAULT_FROM_EMAIL in {"", "noreply@localhost"}:
+        return []
+    if settings.EMAIL_HOST_USER and not settings.EMAIL_HOST_PASSWORD:
+        return []
+    configured = getattr(settings, "ALERT_EMAIL_TO", "")
+    return [address.strip() for address in configured.split(",") if address.strip()]
+
+
+def _deliver_email(recipients, event, title, text):
+    """True when the relay accepted it. Best-effort: never raises."""
+    from django.core.mail import send_mail
+    from django.utils import timezone
+
+    try:
+        send_mail(
+            f"[app] {title}",
+            f"{text}\n\nTime: {timezone.now():%Y-%m-%d %H:%M} UTC\n",
+            None,  # DEFAULT_FROM_EMAIL
+            recipients,
+        )
+        return True
+    except Exception as exc:
+        # A login error can quote the account, so log the type and code only.
+        logger.error(
+            "Alert email failed for %s status=%s err=%s",
+            event, getattr(exc, "smtp_code", None), type(exc).__name__,
+        )
+        return False
+
+
 # The console's "Recent alerts" list. A raw Redis list on the cache instance
 # (REDIS_URL, docker-compose.prod.yml DB 1), not a Django cache key, so the host
 # scripts can LPUSH to it with redis-cli when the app itself is down
@@ -261,14 +300,15 @@ def notify(event, details, *, dedupe_seconds=900, dedupe_key=None, urgent=True):
     here -- without it an unconfigured channel made the whole mechanism produce
     zero observable output.
 
-    Channels are independent and best-effort: one failing must not suppress the
-    other, and neither may raise into the health check that called it.
+    Channels are independent and best-effort: one failing must not suppress
+    another, and none may raise into the health check that called it.
     """
     from django.core.cache import cache
 
     safe_details = _redact(details)
     url = getattr(settings, "ALERT_WEBHOOK_URL", "")
     telegram = _telegram_target()
+    recipients = _email_recipients()
     payload = json.dumps(safe_details, sort_keys=True, default=str)[:500]
     identity = [event, dedupe_key] if dedupe_key is not None else [event, safe_details]
     digest = hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()
@@ -285,7 +325,7 @@ def notify(event, details, *, dedupe_seconds=900, dedupe_key=None, urgent=True):
         if reserved:
             record_alert(event, safe_details, delivered=False, route="digest")
         return False
-    if not (url or telegram):
+    if not (url or telegram or recipients):
         # On 2026-08-27 the archive was dead for 13h having raised
         # stale-archive-progress 49 times, and every line looked delivered --
         # no channel was configured. `undelivered=1` is the greppable difference.
@@ -323,6 +363,8 @@ def notify(event, details, *, dedupe_seconds=900, dedupe_key=None, urgent=True):
                 "Alert telegram failed for %s status=%s err=%s",
                 event, status, type(exc).__name__,
             )
+    if recipients:
+        delivered = _deliver_email(recipients, event, *format_alert(event, safe_details)) or delivered
     if not delivered:
         try:
             cache.delete(cache_key)
@@ -399,6 +441,7 @@ def send_alert_digest():
     text = build_digest_text(entries)
     url = getattr(settings, "ALERT_WEBHOOK_URL", "")
     telegram = _telegram_target()
+    recipients = _email_recipients()
     delivered = False
     if url:
         try:
@@ -413,6 +456,8 @@ def send_alert_digest():
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             logger.error("Alert telegram failed for daily-digest status=%s err=%s", status, type(exc).__name__)
+    if recipients:
+        delivered = _deliver_email(recipients, "daily-digest", "Daily summary", text) or delivered
     logger.warning("alert:daily-digest undelivered=%d events=%d", 0 if delivered else 1, len(entries))
     try:
         if not delivered:
