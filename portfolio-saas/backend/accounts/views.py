@@ -31,7 +31,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
 
@@ -50,6 +50,7 @@ from portfolio.models import (
 from portfolio.optimization_models import OptimizationSnapshot
 from research.models import ResearchRun
 
+from . import demo
 from .models import User
 from .serializers import (
     AdminUserSerializer,
@@ -500,7 +501,27 @@ class RegistrationStatusView(APIView):
             "registration_open": signup_open(),
             "self_service_reset": mail_is_deliverable(),
             "contact_email": settings.CONTACT_EMAIL,
+            "demo_open": demo.demo_user() is not None,
         })
+
+
+class DemoView(APIView):
+    """Open the example portfolio: an access token for the demo user, and nothing else.
+
+    No refresh token and no cookie, so it cannot disturb a member's own session
+    in the same browser. `accounts.demo` decides what the token may read.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "demo"
+
+    def post(self, request):
+        user = demo.demo_user()
+        if user is None:
+            return Response({"detail": "The example portfolio is not available."}, status=404)
+        return Response({"access": str(AccessToken.for_user(user))})
 
 
 class MeView(APIView):

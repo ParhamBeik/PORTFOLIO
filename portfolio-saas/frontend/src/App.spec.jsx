@@ -5,6 +5,7 @@ vi.mock("./api.js", () => ({
   SESSION_EXPIRED_EVENT: "session-expired",
   auth: { tokens: null },
   confirmPasswordReset: vi.fn(),
+  isDemo: vi.fn(() => false),
   login: vi.fn(),
   mayHaveSession: vi.fn(() => true),
   me: vi.fn(async () => ({ id: 1, email: "member@example.com" })),

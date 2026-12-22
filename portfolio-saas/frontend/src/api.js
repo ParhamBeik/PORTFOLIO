@@ -54,6 +54,48 @@ function setSessionHint(on) {
   }
 }
 
+// The example portfolio (`openDemo`). It holds a token and nothing else: it never
+// touches the session hint or the refresh cookie, so looking at the example
+// cannot sign a member out of this browser. Kept per tab, so a reload stays in it.
+const DEMO_KEY = "demo";
+let demo = false;
+try {
+  demo = !isNative && sessionStorage.getItem(DEMO_KEY) === "1";
+} catch {
+  /* storage blocked: a reload leaves the example */
+}
+export const isDemo = () => demo;
+
+function setDemo(on) {
+  demo = on;
+  accessToken = null;
+  try {
+    if (on) sessionStorage.setItem(DEMO_KEY, "1");
+    else sessionStorage.removeItem(DEMO_KEY);
+  } catch {
+    /* as above */
+  }
+}
+
+async function demoToken() {
+  accessToken = (await request("/api/auth/demo/", { method: "POST" })).access;
+  return accessToken;
+}
+
+/** Open the example portfolio. Resolves to its user, or throws and stays out. */
+export async function openDemo() {
+  setDemo(true);
+  try {
+    await demoToken();
+    return await me();
+  } catch (error) {
+    setDemo(false);
+    throw error;
+  }
+}
+
+export const closeDemo = () => setDemo(false);
+
 export const auth = {
   get token() {
     return accessToken;
@@ -95,6 +137,10 @@ async function csrfToken() {
 
 async function refreshAccessToken() {
   if (refreshPromise) return refreshPromise;
+  if (demo) {
+    refreshPromise = demoToken().catch(() => null).finally(() => { refreshPromise = null; });
+    return refreshPromise;
+  }
   if (isNative) {
     refreshPromise = (async () => {
       const refresh = await getRefreshToken();
@@ -196,6 +242,11 @@ export async function logoutSession(allDevices = false) {
 }
 
 function expireSession() {
+  if (demo) {
+    setDemo(false);
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT, { detail: { demo: true } }));
+    return;
+  }
   if (isNative) void clearMobileData().catch(() => {});
   auth.logout();
   sessionExpiry.set(null);

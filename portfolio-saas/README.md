@@ -167,6 +167,27 @@ market has no Plaid equivalent, so v1 uses manual or imported holdings.
 Password reset emails need SMTP (`EMAIL_HOST` and friends); without it the
 request still returns 200 and the send is logged as failed.
 
+## Example portfolio
+
+A visitor can look around a made-up portfolio without signing up. It is **off by
+default**, because the right to show the market feed to people without an account
+is not confirmed: the holdings are invented, but their prices are the real feed.
+
+To turn it on:
+
+1. Add `DEMO_ENABLED: ${DEMO_ENABLED:-0}` beside `REGISTRATION_OPEN` in
+   `docker-compose.prod.yml`. Production passes only the settings listed there.
+2. Put `DEMO_ENABLED=1` in `.env.production` and deploy.
+3. Build the portfolio once: `python manage.py seed_showcase --public-demo`.
+   Add `--reset` to rebuild it later.
+
+The public page then shows a button for it. To turn it off, set `DEMO_ENABLED=0`
+and deploy; demo sessions already open stop at their next request.
+
+There is no password. `backend/accounts/demo.py` lists the reads a visitor may
+make, and the server refuses everything else. All visitors share one member's
+request limit (`USER_THROTTLE`), so a busy demo slows itself and not members.
+
 ## API summary
 
 Every path needs a JWT unless marked `–`. The `/api/market/*` read surface was
@@ -178,6 +199,7 @@ services.
 | POST | `/api/auth/register/` · `/api/auth/login/` | – | create account / JWT pair |
 | POST | `/api/auth/password-reset/` · `/confirm/` | – | email a reset link / set the new password |
 | POST | `/api/token/refresh/` | refresh | new access token |
+| POST | `/api/auth/demo/` | – | read-only token for the example portfolio (404 while it is off) |
 | GET | `/api/auth/me/` | JWT | current user |
 | GET | `/api/assets/` | JWT | asset catalog |
 | GET/POST | `/api/accounts/` | JWT | list / create accounts |

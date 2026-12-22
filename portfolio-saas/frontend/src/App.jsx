@@ -1,7 +1,7 @@
 import { languageReady, translate, useT } from "./i18n.js";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { auth, mayHaveSession, me, restoreSession, SESSION_EXPIRED_EVENT } from "./api.js";
+import { auth, closeDemo, isDemo, mayHaveSession, me, openDemo, restoreSession, SESSION_EXPIRED_EVENT } from "./api.js";
 import { clearMobileData, hasOfflineSnapshot, isNative } from "./mobile.js";
 import { beginPage } from "./perf.js";
 import { Network } from "@capacitor/network";
@@ -113,7 +113,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   // A browser that never signed in has nothing to restore, so the public page is
   // the first thing it draws. Any other waits to learn whether it is a member.
-  const [ready, setReady] = useState(() => !mayHaveSession());
+  const [ready, setReady] = useState(() => !mayHaveSession() && !isDemo());
   const [notice, setNotice] = useState("");
   const [offline, setOffline] = useState(false);
   useEffect(() => { setErrorUser(user?.id); }, [user]);
@@ -137,13 +137,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (mayHaveSession()) {
+    if (mayHaveSession() || isDemo()) {
       // Most likely a member: fetch the app while the session is being checked.
       loadSignedIn().catch(() => {});
       languageReady();
     }
     (async () => {
       try {
+        if (isDemo()) {
+          setUser(await openDemo());
+          return;
+        }
         // `restoreSession` RESOLVES with null when there is no session rather
         // than throwing, so calling `me()` regardless sent a request that could
         // only 401 -- a second red line in the console of every signed-out
@@ -167,9 +171,11 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const onExpired = () => {
+    const onExpired = (event) => {
       setUser(null);
-      setNotice("Your session expired. Please sign in again.");
+      // A stranger had no session to lose: they are simply back on the public page.
+      if (event.detail?.demo) window.history.replaceState(null, "", "/");
+      else setNotice("Your session expired. Please sign in again.");
     };
     window.addEventListener(SESSION_EXPIRED_EVENT, onExpired);
     return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired);
@@ -217,7 +223,7 @@ export default function App() {
         <Routes>
           {/* Not in the mobile app, which people install to sign in, and not to
               someone whose session just ended: both want the form. */}
-          {!isNative && !notice && <Route path="/" element={<Landing />} />}
+          {!isNative && !notice && <Route path="/" element={<Landing onDemo={async () => onAuthed(await openDemo())} />} />}
           {/* A privacy policy nobody can read without an account is not a
               privacy policy. The signed-out tree was a single catch-all, so
               /privacy and /terms both answered with the sign-in form. */}
@@ -246,7 +252,13 @@ export default function App() {
     <BrowserRouter>
       <RouteTitle signedIn />
       <Suspense fallback={<Loading testId="app-boot" />}>
-        <SignedIn user={user} onLogout={() => setUser(null)} onUserChange={setUser} />
+        <SignedIn user={user} onLogout={() => {
+          if (isDemo()) {
+            closeDemo();
+            window.history.replaceState(null, "", "/");
+          }
+          setUser(null);
+        }} onUserChange={setUser} />
       </Suspense>
     </BrowserRouter>
   );

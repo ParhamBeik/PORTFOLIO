@@ -296,7 +296,7 @@ test.describe("a stranger's first visit", () => {
       const path = new URL(route.request().url()).pathname;
       seen.push(path);
       return path === "/api/auth/registration/"
-        ? route.fulfill({ status: 200, contentType: "application/json", body: '{"registration_open":false,"self_service_reset":false,"contact_email":""}' })
+        ? route.fulfill({ status: 200, contentType: "application/json", body: '{"registration_open":false,"self_service_reset":false,"contact_email":"","demo_open":true}' })
         : route.fulfill({ status: 401, contentType: "application/json", body: "{}" });
     });
 
@@ -335,6 +335,32 @@ test.describe("a stranger's first visit", () => {
     await page.reload();
     await expect(page.getByTestId("landing")).toBeVisible();
     expect(seen).not.toContain("/api/token/refresh/");
+  });
+
+  test("the example says what it is, offers no way to add, and fits a phone", async ({ page }) => {
+    const width = 393;
+    await page.setViewportSize({ width, height: 852 });
+    await page.route("**/api/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path === "/api/auth/demo/" ? { access: "demo" }
+        : path === "/api/auth/registration/" ? { registration_open: false, demo_open: true }
+          : path === "/api/auth/me/" ? { ...respond(path), is_demo: true } : respond(path);
+      return route.fulfill({ status: body === null ? 503 : 200, contentType: "application/json", body: JSON.stringify(body) });
+    });
+    await page.goto("/");
+    await page.getByTestId("landing-demo").click();
+    await expect(page.getByTestId("demo-banner")).toBeVisible();
+    await settle(page);
+    for (const id of ["tab-add-trade", "header-add-trade", "scope-account-new", "user-email"]) {
+      await expect(page.getByTestId(id)).toHaveCount(0);
+    }
+    const { scrollWidth, offenders } = await overflow(page, width);
+    expect(scrollWidth, offenders.join("; ")).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(() => localStorage.getItem("lattice_session"))).toBeNull();
+
+    await page.reload(); // still in the example
+    await page.getByTestId("demo-exit").click();
+    await expect(page.getByTestId("landing")).toBeVisible();
   });
 
   for (const width of WIDTHS) {

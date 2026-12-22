@@ -179,7 +179,7 @@ function NavDrawer({ open, onClose, user, onLogout, onUserChange }) {
 
           {/* Account settings that only exist above the md breakpoint are
               account settings most people never find. */}
-          <div className="mt-4 border-t border-border pt-4 md:hidden">
+          {!user?.is_demo && <div className="mt-4 border-t border-border pt-4 md:hidden">
             <AccountMenu
               user={user}
               onLogout={onLogout}
@@ -188,7 +188,7 @@ function NavDrawer({ open, onClose, user, onLogout, onUserChange }) {
               panelFill
               testId="user-email-mobile"
             />
-          </div>
+          </div>}
         </div>
       </div>
     </div>
@@ -232,7 +232,7 @@ function TabIcon({ to }) {
   );
 }
 
-function BottomTabs() {
+function BottomTabs({ demo }) {
   const t = useT();
   return (
     <nav aria-label={t("Quick")} className="app-bottom-tabs" data-testid="nav-bottom">
@@ -243,8 +243,8 @@ function BottomTabs() {
           <span>{t(p.label)}</span>
         </NavLink>
       ))}
-      <NavLink to="/activity?add=trade" aria-label={t("Record a trade")} data-testid="tab-add-trade"
-        className="app-bottom-add">+</NavLink>
+      {!demo && <NavLink to="/activity?add=trade" aria-label={t("Record a trade")} data-testid="tab-add-trade"
+        className="app-bottom-add">+</NavLink>}
       {TABS.slice(2).map((p) => (
         <NavLink key={p.to} to={p.to} data-testid={`tab-${p.label.toLowerCase()}`}
           className={({ isActive }) => `app-bottom-tab${isActive ? " is-active" : ""}`}>
@@ -358,6 +358,17 @@ function NewPortfolioDialog({ onClose, onCreated }) {
   );
 }
 
+/** Says what the example is on every screen of it, and is the way out. */
+function DemoBanner({ onExit }) {
+  const t = useT();
+  return (
+    <div role="note" data-testid="demo-banner" className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-border bg-panel-2 px-4 py-2 text-sm">
+      <span>{t("This is an example. The holdings are made up, and nothing here can be changed.")}</span>
+      <Button onClick={onExit} data-testid="demo-exit">Leave the example</Button>
+    </div>
+  );
+}
+
 export default function Shell({ user, onLogout, onUserChange }) {
   const t = useT();
   const { accounts, activeId, setActive, basis, setBasis, error, reload } = usePortfolio();
@@ -435,7 +446,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
                   {a.goal ? ` · ${a.goal}` : ""}
                 </option>
               ))}
-              <option value={NEW_PORTFOLIO} data-testid="scope-account-new">+ {t("New portfolio")}…</option>
+              {!user?.is_demo && <option value={NEW_PORTFOLIO} data-testid="scope-account-new">+ {t("New portfolio")}…</option>}
             </Select>
             <BasisToggle basis={basis} setBasis={setBasis} />
           </div>
@@ -455,7 +466,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
           </nav>
 
           <div className="order-3 ml-auto flex shrink-0 items-center gap-2 sm:gap-2.5 lg:order-4 lg:ml-0">
-            <NavLink
+            {!user?.is_demo && <NavLink
               to="/activity?add=trade"
               data-testid="header-add-trade"
               onMouseEnter={() => prefetchRoute("/activity")}
@@ -463,7 +474,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
             >
               <span aria-hidden="true">+</span>
               <span>{t("Add")}</span>
-            </NavLink>
+            </NavLink>}
             {/* Log out lives INSIDE this menu, next to the rest of the account
                 actions it belongs with — it was the only one that had a home.
                 The language & theme switches are low-frequency controls: below
@@ -472,7 +483,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
               <ThemeToggle />
               <LanguageToggle />
             </div>
-            <AccountMenu user={user} onLogout={onLogout} onUserChange={onUserChange} />
+            {!user?.is_demo && <AccountMenu user={user} onLogout={onLogout} onUserChange={onUserChange} />}
 
             <button
               type="button"
@@ -489,6 +500,8 @@ export default function Shell({ user, onLogout, onUserChange }) {
           </div>
         </div>
       </header>
+
+      {user?.is_demo && <DemoBanner onExit={onLogout} />}
 
       {creating && (
         <NewPortfolioDialog
@@ -529,7 +542,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
         <Outlet />
       </main>
 
-      <BottomTabs />
+      <BottomTabs demo={user?.is_demo} />
 
       <footer className="border-t border-border px-4 py-3 text-center text-xs text-muted lg:px-6">
         <NavLink to="/privacy" className="hover:text-text">{t("Privacy")}</NavLink>

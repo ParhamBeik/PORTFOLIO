@@ -76,6 +76,7 @@ def test_registration_status_matches_the_server_gate(is_open):
         "self_service_reset": True,
         # Printed on /terms and /privacy; it comes from the environment.
         "contact_email": "help@example.com",
+        "demo_open": False,
     }
 
 
@@ -1347,6 +1348,8 @@ PUBLIC_ROUTES = {
     # the view only writes whitelisted page labels and resolvable API routes
     # into hourly counters, and has its own per-IP throttle (`perf_client`).
     "api/perf/client/",
+    # Opens the read-only example for people with no account; 404 unless DEMO_ENABLED is on.
+    "api/auth/demo/",
     # Server-to-server feed for the News Intelligence app, which has no user JWT.
     # Gated by a constant-time X-News-Service-Key check; 403 when the key is unset.
     "api/marketdata/shared-series/",
