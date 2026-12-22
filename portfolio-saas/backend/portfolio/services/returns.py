@@ -32,6 +32,7 @@ import jdatetime
 import numpy as np
 import pandas as pd
 from django.core.cache import cache
+from django.db import connection
 from django.db.models import DecimalField, Max, Q
 from django.db.models.functions import Coalesce
 
@@ -85,6 +86,31 @@ _HISTORY_BUFFER_DAYS = 7
 def _returns_asset_keys(universe, held_keys=frozenset()):
     """The assets that can affect one returns panel, or all assets for None."""
     return set(universe) | set(held_keys) if universe is not None else None
+
+
+# Tables with a (symbol, id DESC) index, where the newest id of one symbol is a
+# single index probe. Without that index the probe walks the primary key
+# backwards past every other symbol's rows (gold history: 2,067 ms against
+# 288 ms for the grouped form, 2026-12-23), so the rest stay grouped.
+_SYMBOL_ID_INDEXED = (DailyStockHistory, MarketCandle)
+
+
+def _newest_id_for_symbols(model, symbols) -> int:
+    """`Max(id)` over these symbols, one index probe per symbol.
+
+    Same number as grouping by symbol and taking the largest. PostgreSQL has no
+    skip scan, so the grouped form read every index entry of every symbol: 20.8 s
+    cold for the full universe on prod against 0.09 s for this, same id.
+    """
+    table = connection.ops.quote_name(model._meta.db_table)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"SELECT max(newest.id) FROM unnest(%s::text[]) AS wanted(symbol) "
+            f"CROSS JOIN LATERAL (SELECT id FROM {table} WHERE symbol = wanted.symbol "
+            f"ORDER BY id DESC LIMIT 1) AS newest",
+            [list(symbols)],
+        )
+        return cursor.fetchone()[0] or 0
 
 
 def _price_version_fingerprint(asset_keys=None, *, include_price=True) -> str:
@@ -143,6 +169,8 @@ def _price_version_fingerprint(asset_keys=None, *, include_price=True) -> str:
 
     def _max_id(qs, *, symbol_keyed=True):
         if symbol_keyed and symbols is not None:
+            if qs.model in _SYMBOL_ID_INDEXED:
+                return _newest_id_for_symbols(qs.model, symbols)
             # Grouping disables PostgreSQL's min/max shortcut, which otherwise
             # walks the global id index and filters unrelated archive rows.
             # The symbol/id indexes keep each group index-served instead.

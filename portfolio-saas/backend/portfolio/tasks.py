@@ -24,6 +24,7 @@ from .models import (
     Price,
     Snapshot,
     USD_QUOTED_KEYS,
+    newest_prices,
     positive_price_q,
 )
 from portfolio.services import (
@@ -211,10 +212,9 @@ def _write_prices(
     }
     latest_rows = {
         row.asset.key: row
-        for row in Price.objects.select_related("asset")
-        .filter(positive_price_q(), asset__key__in=priced.keys())
-        .order_by("asset_id", "-fetched_at", "-id")
-        .distinct("asset_id")
+        for row in newest_prices(
+            positive_price_q(), Asset.objects.filter(key__in=priced.keys())
+        ).select_related("asset")
     }
     latest_prices = {key: Decimal(str(row.price)) for key, row in latest_rows.items()}
     rows = []

@@ -1535,6 +1535,42 @@ def test_gregorian_date_is_translated_to_jalali():
 # test_f2_f3_validation.py
 
 
+def test_series_validation_reads_a_symbols_filings_once():
+    """Two factor steps, one read of the filings, and each step still judged alone."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from marketdata.models import CodalAnnouncement
+
+    symbol = "TEST_ONCE"
+    for day, raw, adjusted in (
+        ("1405-01-01", 200, 100), ("1405-01-20", 100, 100), ("1405-03-20", 50, 100),
+    ):
+        for timeframe, close in (
+            (MarketCandle.UNADJUSTED, raw), (MarketCandle.ADJUSTED, adjusted),
+        ):
+            MarketCandle.objects.create(
+                symbol=symbol, timeframe=timeframe, date_time=day, close_price=Decimal(close),
+            )
+    CodalAnnouncement.objects.create(
+        symbol=symbol, title="افزایش سرمایه", code="x", date_publish="1405-01-19",
+    )
+    CodalAnnouncement.objects.create(
+        symbol=symbol, title="افزایش سرمایه", code="y", date_publish="not-a-date",
+    )
+
+    with CaptureQueriesContext(connection) as ctx:
+        res = nightly_series_validation(dry_run=True, symbols=[symbol], gold_symbols=[])
+
+    reads = [q for q in ctx.captured_queries if "codalannouncement" in q["sql"]]
+    assert len(reads) == 1
+    found = {c["date"]: (c["status"], c["reason"]) for c in res["corporate_action_candidates"]}
+    assert found["1405-01-20"] == (
+        "confirmed", "Confirmed capital_increase (Codal: افزایش سرمایه on 1405-01-19)",
+    )
+    assert found["1405-03-20"][0] == "unconfirmed"
+
+
 def test_corporate_action_factor_detection():
     """Verify that TSE symbol factor changes are correctly detected as candidates."""
     # Setup test candles for a split (factor 0.5 before, 1.0 after)
@@ -2018,6 +2054,30 @@ def test_tick_replace_still_removes_the_previous_day_under_the_window():
     assert day.count() == 1, "the previous rows for this day must be gone"
     assert int(day.first().price) == 9900
     assert StockTransactionTick.objects.filter(symbol="SYM", date="1405-05-25").count() == 2
+
+
+@pytest.mark.django_db
+def test_every_tick_ingest_query_is_bounded_on_the_partition_column():
+    """An unbounded count visits all 2,451 chunks: 73.7 s for one day on prod."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from marketdata import ingest
+
+    payload = [{"row": 1, "time": "09:15:22", "price": 4200, "volume": 5}]
+    for replace in (False, True):
+        with CaptureQueriesContext(connection) as ctx:
+            assert ingest.ingest_transactions(
+                "SYM", "1405-05-24", payload, replace=replace
+            ) == (1, 0)
+        reads = [
+            q["sql"] for q in ctx.captured_queries
+            if "stocktransactiontick" in q["sql"] and "WHERE" in q["sql"]
+            and '"date"' in q["sql"] and not q["sql"].startswith("INSERT")
+        ]
+        assert reads and all('"ts" >=' in sql and '"ts" <' in sql for sql in reads)
+    # The same payload again is one conflict, counted through the same bound.
+    assert ingest.ingest_transactions("SYM", "1405-05-24", payload) == (0, 1)
 
 
 def _gold_days(closes, start=1):
