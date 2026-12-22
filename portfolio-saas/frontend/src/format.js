@@ -61,6 +61,10 @@ const BASIS_MONEY = {
 export const money = (n, basis) =>
   bad(n) ? "—" : (BASIS_MONEY[basis] || BASIS_MONEY.nominal_toman)(Number(n));
 
+// Decimals that keep `significant` digits of a small number, never fewer than `min`.
+const fractionDigits = (v, significant, min) =>
+  Math.min(20, Math.max(min, significant - 1 - Math.floor(Math.log10(Math.abs(v)))));
+
 /**
  * A unit price in whatever currency the server says it is quoted in.
  *
@@ -84,11 +88,17 @@ export const unitPrice = (n, currency, basis = "nominal_toman") => {
     if (!bad(v) && v !== 0 && Math.abs(v) < 1) {
       const digits = v.toLocaleString("en-US", {
         minimumFractionDigits: 2,
-        maximumFractionDigits: 6,
+        // A coin worth a millionth of a dollar printed "$0.00" at a flat six.
+        maximumFractionDigits: fractionDigits(v, 5, 6),
       });
       return ltr(basis === "usd_denominated" ? "$" + digits : digits + " USDT");
     }
     return money(n, basis);
+  }
+  // Same rule for Iranian money: a coin quoted at 0.4 Toman is not "0 T".
+  if (!bad(n) && Number(n) !== 0 && Math.abs(Number(n)) < 100) {
+    const digits = Number(n).toLocaleString("en-US", nf(fractionDigits(Number(n), 4, 2)));
+    return ltr(digits + (currency === "rial" ? " ﷼" : "\u00a0T"));
   }
   return currency === "rial" ? rial(n) : toman(n);
 };
@@ -414,7 +424,20 @@ export const quantity = (n, step) => {
 export const area = (sqm) => (bad(sqm) ? "—" : num(sqm, 2) + " m²");
 
 /** Real-estate unit price: what one square meter costs, e.g. "100,000,000 T / m²". */
-export const perSqm = (tomans) => (bad(tomans) ? "—" : toman(tomans) + " / m²");
+export const perSqm = (n, basis) => (bad(n) ? "—" : ltr(money(n, basis) + " / m²"));
+
+/**
+ * The current price of one unit of a valuation row, in the basis the row is in.
+ *
+ * A house's `unit_price` is not its price (its `quantity` is a per-m² figure),
+ * so it reads its own field. Zero means "no price", never "worth nothing": the
+ * server values such a row at null, and a printed 0 would contradict it.
+ */
+export const holdingUnitPrice = (row, basis) => {
+  const price = row.is_house ? row.price_per_sqm_tomans : row.unit_price;
+  if (!(Number(price) > 0)) return "—";
+  return row.is_house ? perSqm(price, basis) : unitPrice(price, row.unit_price_currency, basis);
+};
 
 /**
  * A colour per asset class, for every allocation chart in the app. Assigned by

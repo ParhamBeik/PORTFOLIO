@@ -294,6 +294,7 @@ export default {
   "The same net worth in constant Tomans. The gap between the two lines is inflation, not performance.": "همان کل دارایی به تومان ثابت. فاصله دو خط، تورم است نه بازده.",
   "Every line starts at 100, so the gap is relative growth over the window — not the amount of money in each.": "هر خط از ۱۰۰ شروع می‌شود، پس فاصله‌ها رشد نسبی در این بازه را نشان می‌دهند نه مقدار پول.",
   "Whether the history behind returns and charts is complete, and what the backfill is doing about any gap.": "آیا تاریخچه پشت بازده‌ها و نمودارها کامل است و برای پر کردن کمبودها چه کاری در جریان است.",
+  "the current price of one share, coin or gram, or of one square metre of a house. Stocks are quoted in Rial (﷼); 10 Rial is 1 Toman (T).": "قیمت فعلی یک سهم، سکه یا گرم، یا یک متر مربع از ملک. قیمت سهام به ریال (﷼) است؛ هر ۱۰ ریال یک تومان (T) است.",
   "priced within the last 5 minutes, or the last price from the latest session while that market is shut.": "قیمت در ۵ دقیقه اخیر، یا آخرین قیمت آخرین جلسه وقتی بازار بسته است.",
   "house or real-estate values updated within the last 90 days.": "ارزش ملک که در ۹۰ روز اخیر به‌روز شده است.",
   "the quote is from a previous session; a fresher one should have arrived.": "قیمت از جلسه قبلی است و باید قیمت تازه‌تری می‌رسید.",

@@ -19,6 +19,7 @@ import {
   ago,
   area,
   holdingLabel,
+  holdingUnitPrice,
   humanize,
   indexPoint,
   money,
@@ -680,6 +681,7 @@ function sortHoldingsByPortfolioValue(items) {
 
 // The status words in the holdings table, behind the card's (i).
 const PRICING_TERMS = [
+  ["Unit price", "the current price of one share, coin or gram, or of one square metre of a house. Stocks are quoted in Rial (﷼); 10 Rial is 1 Toman (T)."],
   ["Live", "priced within the last 5 minutes, or the last price from the latest session while that market is shut."],
   ["Manual", "house or real-estate values updated within the last 90 days."],
   ["Stale", "the quote is from a previous session; a fresher one should have arrived."],
@@ -789,6 +791,12 @@ function HoldingsCard({ activeId, valuationState, performanceState, portfolio, a
               render: (r) => (r.is_house ? area(r.area_sqm) : quantity(r.quantity, r.quantity_step)),
             },
             {
+              key: "price",
+              header: "Unit price",
+              align: "right",
+              render: (r) => holdingUnitPrice(r, rowBasis),
+            },
+            {
               key: "value",
               header: "Value",
               align: "right",
@@ -856,7 +864,7 @@ function HoldingsCard({ activeId, valuationState, performanceState, portfolio, a
 
           const MOBILE_ROLES = {
             asset: "title", value: "value",
-            portfolio: "meta", qty: "meta", status: "meta",
+            portfolio: "meta", qty: "meta", price: "meta", status: "meta",
           };
           columns.forEach((c) => { if (MOBILE_ROLES[c.key]) c.mobile = MOBILE_ROLES[c.key]; });
 
