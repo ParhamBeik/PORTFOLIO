@@ -30,6 +30,7 @@ from .models import (
     CodalAnnouncement,
     CodalArtifact,
     CodalCandidateFact,
+    CodalReport,
     CodalVerification,
     DailyStockHistory,
     MarketCandle,
@@ -179,7 +180,8 @@ def _monthly_sales(symbol, start, end):
 
 # Every template carries these; the rest (cost of revenue, gross profit,
 # borrowings, ...) are shown when the sheet has them. A bank has no gross profit.
-_INCOME_REQUIRED = {"income.operating_revenue", "income.continuing_profit", "income.net_profit"}
+# `income_reconciles` decides which profit lines must be there to prove the net.
+_INCOME_REQUIRED = {"income.operating_revenue", "income.net_profit"}
 _BALANCE_REQUIRED = {"balance.total_assets", "balance.total_liabilities", "balance.total_equity"}
 
 
@@ -210,6 +212,22 @@ def _latest_statement_reports(symbol, start, end):
     return latest
 
 
+def _current_readings(report, by_extraction):
+    """The newest reader's figures for `report`, or an older one's until it has run.
+
+    The previous version stays on screen while a new one works through the
+    archive. Once the new one has finished this filing its word is final, also
+    when that word is "not proven".
+    """
+    newest = settings.CODAL_STATEMENT_PARSER_VERSION
+    ours = [facts for facts in by_extraction.values()
+            if facts[0].extraction.parser_version == newest]
+    finished = report.parser_version == newest and report.status in (
+        CodalReport.Status.PARSED, CodalReport.Status.NEEDS_REVIEW, CodalReport.Status.UNSUPPORTED,
+    )
+    return ours if ours or finished else list(by_extraction.values())
+
+
 def _income_statements(symbol, start, end, *, latest=None):
     """One issuer filing per period and scope; a newer unverified filing wins."""
     if latest is None:
@@ -218,7 +236,7 @@ def _income_statements(symbol, start, end, *, latest=None):
     candidates = defaultdict(lambda: defaultdict(list))
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
-        extraction__parser_version=settings.CODAL_STATEMENT_PARSER_VERSION,
+        extraction__parser_version__in=settings.CODAL_STATEMENT_SHOWN_VERSIONS,
         verification_status=CodalVerification.RECONCILED,
         fact_code__startswith="income.",
         unit__in=list(_TO_MILLION_RIAL), currency="IRR",
@@ -230,7 +248,7 @@ def _income_statements(symbol, start, end, *, latest=None):
         if report is None:
             continue
         readings = []
-        for facts in candidates[report.pk].values():
+        for facts in _current_readings(report, candidates[report.pk]):
             by_code = {fact.fact_code: fact for fact in facts}
             first = facts[0]
             scope = "consolidated" if consolidated else "standalone"
@@ -303,7 +321,7 @@ def _balance_sheets(symbol, start, end, *, latest=None):
     candidates = defaultdict(lambda: defaultdict(list))
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
-        extraction__parser_version=settings.CODAL_STATEMENT_PARSER_VERSION,
+        extraction__parser_version__in=settings.CODAL_STATEMENT_SHOWN_VERSIONS,
         verification_status=CodalVerification.RECONCILED,
         fact_code__startswith="balance.",
         unit__in=list(_TO_MILLION_RIAL), currency="IRR",
@@ -315,7 +333,7 @@ def _balance_sheets(symbol, start, end, *, latest=None):
         if report is None:
             continue
         readings = []
-        for facts in candidates[report.pk].values():
+        for facts in _current_readings(report, candidates[report.pk]):
             by_code = {fact.fact_code: fact for fact in facts}
             first = facts[0]
             scope = "consolidated" if consolidated else "standalone"

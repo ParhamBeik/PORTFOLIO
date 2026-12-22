@@ -352,7 +352,9 @@ def queue_codal_extractions():
     successful extraction should not be retried every night.
     """
 
-    from .codal_storage import origin_unreachable
+    from .codal_storage import (
+        ORIGIN_ERROR_PAGE, REFETCH_PACED, origin_unreachable, refetch_budget_left,
+    )
 
     outcome = _ledgered("queue_codal_extractions", endpoint="codal_artifacts")
     if not settings.CODAL_ENABLED:
@@ -398,9 +400,24 @@ def queue_codal_extractions():
             CodalReport.Status.FAILED,
         ))
     )
+    # Codal answers some filings with its own error page for days. Retrying those
+    # on every sweep would let them hold the newest-first slots.
+    def tried_within(seconds):
+        return Q(report__updated_at__gt=timezone.now() - timedelta(seconds=seconds))
+
+    wait = Q(error_code__startswith=ORIGIN_ERROR_PAGE) & (
+        Q(s3_key="") & tried_within(settings.CODAL_ERROR_PAGE_RETRY_SECONDS)
+        | ~Q(s3_key="") & tried_within(settings.CODAL_NOTICE_REFETCH_RETRY_SECONDS)
+    )
+    if refetch_budget_left() <= 0:
+        wait |= Q(error_code=REFETCH_PACED)
+    waiting = CodalArtifact.objects.filter(
+        wait, fetch_status=CodalArtifact.FetchStatus.BLOCKED_NETWORK,
+    ).values("report__announcement_id")
     ids = [] if origin_down else list(
         CodalAnnouncement.objects.filter(has_artifact)
         .filter(Q(report__isnull=True) | retryable)
+        .exclude(pk__in=waiting)
         .exclude(pk__in=pending_ids)
         .order_by("-date_publish", "-time_publish")
         .values_list("id", flat=True)[:limit]
@@ -2092,13 +2109,17 @@ def prune_superseded_codal_and_runs(keep_days: int = 3, batch_size: int = 15000)
 
     from marketdata.models import CodalCandidateFact, CodalExtraction
 
-    current_ver = str(settings.CODAL_PARSER_VERSION)
+    # Statements carry their own version. Naming only the general one here made a
+    # filing with both look superseded and deleted its proven statement figures.
+    current = (settings.CODAL_PARSER_VERSION, settings.CODAL_STATEMENT_PARSER_VERSION)
     has_current = CodalExtraction.objects.filter(
         report_id=OuterRef("report_id"),
-        parser_version=current_ver,
+        parser_version__in=current,
     )
     stale_ids = list(
-        CodalExtraction.objects.exclude(parser_version=current_ver)
+        CodalExtraction.objects.exclude(
+            parser_version__in=(*current, *settings.CODAL_STATEMENT_SHOWN_VERSIONS)
+        )
         .filter(Exists(has_current))
         .values_list("id", flat=True)[:batch_size]
     )

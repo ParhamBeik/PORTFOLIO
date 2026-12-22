@@ -41,6 +41,8 @@ from .codal_storage import (
     CodalBlockedStorage,
     _absolute_url,
     download_artifact,
+    claim_refetch,
+    is_origin_notice,
     load_artifact,
     store_artifact,
 )
@@ -98,11 +100,17 @@ def _fetch_artifact(report, kind, source_url):
     )
     try:
         if artifact.fetch_status == CodalArtifact.FetchStatus.STORED and artifact.s3_key:
-            return artifact, load_artifact(artifact)
+            content = load_artifact(artifact)
+            if not is_origin_notice(content):
+                return artifact, content
+            # Codal's CAPTCHA or error page, archived as the filing before either
+            # was recognised: ask again for the real document.
         if artifact.fetch_status == CodalArtifact.FetchStatus.REJECTED:
             # Failed its own content check -- a property of the document.
             # A re-parse must not fetch 83k rejected attachments again.
             return artifact, None
+        if artifact.s3_key:
+            claim_refetch()
         # No quota reservation. These bytes come from codal.ir, not from the
         # metered provider -- charging them to the BrsApi archive budget spent
         # ~1,000 requests/day of somebody else's allowance and, on a day when
@@ -139,7 +147,7 @@ def _fetch_artifact(report, kind, source_url):
 
 
 def _read_statement(report, announcement, downloaded):
-    """`({artifact: facts}, blocked_status)` from the filing's statement tabs.
+    """`({artifact: facts}, blocked_status, tab_pages)` from the filing's tabs.
 
     An audited filing opens on the auditor's opinion, which holds no figures:
     61% of stored statement pages were that tab. The page's own tab list names
@@ -171,10 +179,10 @@ def _read_statement(report, announcement, downloaded):
         # unavailable, finishing on a fallback would stamp the report and the
         # tabs would never be looked for: stay retryable instead.
         main = report.artifacts.filter(source_url=main_url).values_list("fetch_status", flat=True).first()
-        return found, _RETRYABLE_FETCH.get(main)
+        return found, _RETRYABLE_FETCH.get(main), []
     if report.is_consolidated not in (True, False):
-        return found, None
-    blocked = None
+        return found, None, []
+    blocked, tabs = None, []
     for kind, url in statement_sheet_urls(page, main_url, is_consolidated=report.is_consolidated).items():
         if kind in kinds:
             continue
@@ -183,10 +191,11 @@ def _read_statement(report, announcement, downloaded):
             if artifact.fetch_status in _RETRYABLE_FETCH:
                 blocked = blocked or _RETRYABLE_FETCH[artifact.fetch_status]
             continue
+        tabs.append(content)
         facts = parse_statement(content, **arguments)
         if facts:
             found[artifact] = facts
-    return found, blocked
+    return found, blocked, tabs
 
 
 def _usable(kind, content):
@@ -366,9 +375,9 @@ def _extract_report(announcement_id):
             "artifacts": _artifact_states(report),
         }
 
-    statement, blocked = ({}, None)
+    statement, blocked, tabs = {}, None, []
     if report.category == 2:
-        statement, blocked = _read_statement(report, announcement, downloaded)
+        statement, blocked, tabs = _read_statement(report, announcement, downloaded)
     certified = any(fact["verification_status"] == CodalVerification.RECONCILED
                     for facts in statement.values() for fact in facts)
 
@@ -395,8 +404,11 @@ def _extract_report(announcement_id):
     if report.category == 2 and not certified:
         # Codal's "Excel" is usually the same HTML page; a real workbook has
         # no datasource block to name a reason from.
-        page = next((content for kind, _, content in downloaded
-                     if kind != CodalArtifact.Kind.PDF and looks_like_html(content)), None)
+        # The tabs hold the figures, so the reason comes from them when there are
+        # any: the opinion page they sit behind never has a datasource.
+        page = next(iter(tabs), None) or next(
+            (content for kind, _, content in downloaded
+             if kind != CodalArtifact.Kind.PDF and looks_like_html(content)), None)
         abstain = (
             statement_abstain_reason(page, title=announcement.title, extracted=bool(statement))
             if page is not None else "excel_workbook"

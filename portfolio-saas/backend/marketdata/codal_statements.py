@@ -55,12 +55,18 @@ def _period_start(period_end, months):
 # replaced (fixed rows and table ids) covered ~3% of filings.
 
 _INCOME_LABELS = {
-    "income.operating_revenue": ("جمعدرآمدهایعملیاتی", "درآمدهایعملیاتی"),
+    "income.operating_revenue": ("جمعدرآمدهایعملیاتی", "درآمدهایعملیاتی", "درآمدهایبیمهای"),
     "income.cost_of_revenue": ("بهایتمامشدهدرآمدهایعملیاتی",),
-    "income.gross_profit": ("سودزیانناخالص",),
+    "income.gross_profit": ("سودزیانناخالص", "سودزیانناخالصفعالیتهایبیمهای"),
     "income.operating_profit": ("سودزیانعملیاتی",),
     "income.continuing_profit": ("سودزیانخالصعملیاتدرحالتداوم",),
-    "income.discontinued_profit": ("سودزیانخالصعملیاتمتوقفشده",),
+    "income.discontinued_profit": (
+        "سودزیانخالصعملیاتمتوقفشده", "سودزیانعملیاتمتوقفشدهپسازاثرمالیاتی",
+    ),
+    # An insurer states no continuing/discontinued split; its net profit is
+    # proven from these two instead.
+    "income.profit_before_tax": ("سودزیانقبلازمالیات",),
+    "income.tax": ("مالیاتبردرآمد",),
     "income.net_profit": ("سودزیانخالص",),
 }
 _BALANCE_LABELS = {
@@ -148,8 +154,13 @@ def statement_abstain_reason(content, *, title, extracted=False):
     """
     if re.search(r"\(\s*شرکت", str(title or "")):
         return "subsidiary"
-    if _datasource(content) is None:
+    source = _datasource(content)
+    if source is None:
         return "no_datasource"
+    # Company templates are all named "Financial Statement - ..."; an investment
+    # fund's ("Closed End Financial Statement") reports net assets, not equity.
+    if re.search(r"\S Financial Statement", str(source.get("title_En") or "")):
+        return "fund_template"
     return "unreconciled" if extracted else "no_statement_sheet"
 
 
@@ -205,15 +216,20 @@ def _parse_statement(content, *, symbol, company_name, title, period_end, is_con
         return []
     soup = _html_soup(content)
     named = False
-    for selector, expected in (("#ctl00_txbCompanyName", company_name), ("#ctl00_txbSymbol", symbol)):
-        node = soup.select_one(selector)
+    # Codal writes the symbol in `txbSymbol` on older pages and in
+    # `lblDisplaySymbol` on newer ones, leaving the other empty or absent.
+    for selector, expected in (
+        ("#ctl00_txbCompanyName", company_name),
+        ("#ctl00_txbSymbol, #ctl00_lblDisplaySymbol", symbol),
+    ):
+        stated = {_canonical(node.get_text(" ", strip=True)) for node in soup.select(selector)} - {""}
         # The listed symbol can publish a subsidiary's statements: refuse a page
         # that names somebody else -- or nobody, since nothing else in the
         # datasource says whose figures these are.
-        if node is None:
+        if not stated:
             return []
         if expected:
-            if _canonical(node.get_text(" ", strip=True)) != _canonical(expected):
+            if stated != {_canonical(expected)}:
                 return []
             named = True
     if not named:
@@ -269,6 +285,9 @@ def _parse_statement(content, *, symbol, company_name, title, period_end, is_con
     return facts
 
 
+_BLANK = ("", "-", "--")
+
+
 def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidated, is_audited, template):
     cells = [c for c in table["cells"] if isinstance(c, dict) and isinstance(c.get("address"), str)]
     header = {}
@@ -280,14 +299,30 @@ def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidate
         if any(normalize_jalali(h.get("periodEndToDate")) == end for h in heads)
         and not any("تجدید" in str(h.get("value") or "") for h in heads)
     ]
-    if len(current) != 1:
+    # The V2 balance sheet prints two sides next to each other, assets then
+    # liabilities, each with its own label column. A label column is headed by
+    # neither a period, a percentage nor a note number.
+    label_columns = [1] + [
+        column for column, heads in header.items()
+        if not any(h.get("periodEndToDate") for h in heads)
+        and not any(word in str(h.get("value") or "") for h in heads for word in ("درصد", "یادداشت"))
+    ]
+    sides = {}
+    for column in current:
+        label_column = max((c for c in label_columns if c < column), default=None)
+        if label_column is None or label_column in sides:
+            return []  # two current-period columns for one label: do not guess
+        sides[label_column] = column
+    if not sides:
         return []
-    column = current[0]
+    read_columns = set(sides) | set(sides.values())
     by_row = {}
     for cell in cells:
         row = re.sub(r"^[A-Z]+", "", cell["address"])
         line = by_row.setdefault(row, {})
         if cell.get("columnCode") in line:
+            if cell.get("columnCode") not in read_columns:
+                continue  # a prior-period column nothing here reads
             # Two values at one coordinate: picking either by payload order
             # could make the sums pass on a value the filing contradicts.
             return []
@@ -296,14 +331,20 @@ def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidate
     found, unreadable = {}, set()
     for code, names in labels.items():
         for name in names:
-            rows = [row for row, line in by_row.items()
-                    if line.get(1) and _canonical(line[1].get("value")) == name]
+            rows = [(line[label_column], line.get(column))
+                    for line in by_row.values() for label_column, column in sides.items()
+                    if line.get(label_column) and _canonical(line[label_column].get("value")) == name]
             if len(rows) > 1:
-                break  # ambiguous label: do not guess which row is meant
+                # A V2 income sheet repeats "net profit" as a section heading and
+                # again in the retained-earnings table. Headings carry no figure,
+                # and a repeat of the same figure is not ambiguous.
+                figures = [row for row in rows if str((row[1] or {}).get("value") or "").strip() not in _BLANK]
+                if len({str(cell["value"]).strip() for _, cell in figures}) != 1:
+                    break  # ambiguous label: do not guess which row is meant
+                rows = figures
             if not rows:
                 continue
-            value_cell = by_row[rows[0]].get(column)
-            label_cell = by_row[rows[0]][1]
+            label_cell, value_cell = rows[0]
             if (value_cell is None
                     or normalize_jalali(value_cell.get("periodEndToDate")) not in ("", end)
                     # Same address row is not enough: the payload's own row
@@ -314,7 +355,7 @@ def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidate
                 break
             raw_val = value_cell.get("value")
             raw = "" if raw_val is None else str(raw_val).strip()
-            blank = raw in ("", "-", "--")
+            blank = raw in _BLANK
             number = None if blank else parse_number(raw)
             if number is None and not (blank and code == "income.discontinued_profit"):
                 # A section heading carries no figure; try the next name. Text
@@ -323,8 +364,13 @@ def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidate
                 if not blank:
                     unreadable.add(code)
                 continue
-            found[code] = (number if number is not None else Decimal(0), raw, by_row[rows[0]][1], value_cell)
+            found[code] = (number if number is not None else Decimal(0), raw, label_cell, value_cell)
             break
+    if "income.continuing_profit" in found:
+        # Proven by the continuing/discontinued split; the pair is not needed.
+        for code in ("income.profit_before_tax", "income.tax"):
+            found.pop(code, None)
+            unreadable.discard(code)
     if kind == "income":
         # An income figure belongs to a period; without a valid start (an
         # unknown `period`, or an end that is not a month end) it is not one.
@@ -354,9 +400,13 @@ def _sheet_facts(kind, sheet, table, *, end, start, months, unit, is_consolidate
 def income_reconciles(values):
     if "income.operating_revenue" not in values or "income.net_profit" not in values:
         return False
-    if "income.continuing_profit" not in values:
+    if "income.continuing_profit" in values:
+        parts = values["income.continuing_profit"] + values.get("income.discontinued_profit", 0)
+    elif "income.profit_before_tax" in values and "income.tax" in values:
+        parts = values["income.profit_before_tax"] + values["income.tax"]
+    else:
         return False
-    if values["income.net_profit"] != values["income.continuing_profit"] + values.get("income.discontinued_profit", 0):
+    if values["income.net_profit"] != parts:
         return False
     if "income.cost_of_revenue" in values and values["income.cost_of_revenue"] > 0:
         return False  # Codal states costs as negatives; gross = revenue + cost

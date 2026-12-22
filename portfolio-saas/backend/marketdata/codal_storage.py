@@ -9,11 +9,14 @@ import functools
 import hashlib
 import io
 import mimetypes
+import re
 import zipfile
 from urllib.parse import urljoin, urlsplit
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
+from django.utils import timezone
 
 from .codal_parsers import looks_like_html
 
@@ -131,11 +134,46 @@ def _park_origin(client=None):
 # challenge would be stored as the filing itself. Both markers, so a filing that
 # merely mentions one phrase is not mistaken for it.
 _CHALLENGE_MARKERS = ("تأیید کاربر".encode(), "کد امنیتی".encode())
+# The same page is also served with its Persian text encoded to UTF-8 twice, so
+# neither phrase matches; about 15,000 were archived as filings in October. The
+# code box's id is ASCII and survives.
+_CHALLENGE_INPUT = b'id="captchaCode"'
+# codal.ir's own "system error" page: HTTP 200, ~60 KB, the site's full layout.
+_ERROR_PAGE = re.compile(rb"<title>[^<]{0,200}" + "خطای سیستمی".encode())
+
+
+#: `CodalArtifact.error_code` prefix for that page; the sweeper waits longer on it.
+ORIGIN_ERROR_PAGE = "origin_error_page"
 
 
 def _is_challenge(content):
     head = content[:20000]
-    return all(marker in head for marker in _CHALLENGE_MARKERS)
+    return _CHALLENGE_INPUT in head or all(marker in head for marker in _CHALLENGE_MARKERS)
+
+
+def is_origin_notice(content):
+    """Whether these bytes are Codal's own notice rather than a filing."""
+    return _is_challenge(content) or bool(_ERROR_PAGE.search(content[:20000]))
+
+
+#: `error_code` of an archived notice whose turn to be fetched again has not come.
+REFETCH_PACED = "notice_refetch_paced"
+
+
+def _refetch_key():
+    return f"codal:notice_refetch:{timezone.now():%Y%m%d%H}"
+
+
+def refetch_budget_left():
+    return settings.CODAL_NOTICE_REFETCH_PER_HOUR - int(cache.get(_refetch_key()) or 0)
+
+
+def claim_refetch():
+    """Take one of this hour's requests for a document archived as a notice."""
+    key = _refetch_key()
+    cache.add(key, 0, timeout=7200)
+    if cache.incr(key) > settings.CODAL_NOTICE_REFETCH_PER_HOUR:
+        raise CodalBlockedNetwork(REFETCH_PACED)
 
 
 def _record_origin_success():
@@ -249,6 +287,11 @@ def download_artifact(url, kind):
                 # and leave the report retryable.
                 _park_origin()
                 raise CodalBlockedNetwork(f"captcha_challenge@{urlsplit(current).hostname or '?'}")
+            if is_origin_notice(content):
+                # The origin answered, but not with this document. Retryable, and
+                # no reason to pause every other download.
+                _record_origin_success()
+                raise CodalBlockedNetwork(f"{ORIGIN_ERROR_PAGE}@{urlsplit(current).hostname or '?'}")
             if not _valid_magic(kind, content):
                 raise CodalArtifactRejected("invalid_content_signature")
             _check_archive(content)
