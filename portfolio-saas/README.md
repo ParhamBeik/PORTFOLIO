@@ -223,4 +223,19 @@ from `.env.production`; the browser bundle gets its DSN at build time from the
 repository variable `VITE_SENTRY_DSN`. Both send the member's numeric id only,
 never an email or IP (`send_default_pii` stays off).
 
+**MinIO image.** MinIO stores the Codal files. Its publisher withdrew the image that
+both compose files name, so Docker Hub and quay.io refuse it (checked 2026-12-23).
+We keep the same bytes, for 64-bit Intel/AMD servers, in two places:
+
+- **GHCR, private:** `ghcr.io/parhambeik/portfolio-minio`. `scripts/deploy.sh` restores
+  from it only when the server has no MinIO image. A new server needs
+  `docker login ghcr.io` first, with a ParhamBeik token that has `read:packages`.
+- **The USB drive:** `scripts/pull_vps_archive_to_usb.sh` saves it once, under
+  `vps-archive/images/`. Use this when GHCR cannot be reached: copy the file to the
+  server and run `docker load -i minio-RELEASE.2024-10-13T13-34-11Z-amd64.tar`.
+
+A new development machine can use either copy; pulled from GHCR, it must be tagged with
+the name in `docker-compose.yml`. This version gets no more security fixes, so never
+publish its port. Moving to a maintained fork means comparing every file's checksum first.
+
 The storage baseline keeps the live PostgreSQL and MinIO data on the VPS. A nightly encrypted dump stays on the same disk; the second copy goes to an external USB drive by hand. Both that and the restore steps are in [`docs/BACKUP-RUNBOOK.md`](docs/BACKUP-RUNBOOK.md).

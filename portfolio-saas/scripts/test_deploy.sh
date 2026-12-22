@@ -64,6 +64,7 @@ printf '%s\n' "$*" >>"${MOCK_DOCKER_LOG}"
 if [[ " $* " == *" network inspect vps-edge "* ]]; then exit 0; fi
 # Only images listed in MOCK_PRESENT exist locally (app-release preloads them).
 if [[ "$1 $2" == "image inspect" ]]; then [[ " ${MOCK_PRESENT:-} " == *" $3 "* ]]; exit; fi
+if [[ "$1" == "pull" && -n "${MOCK_PULL_FAIL:-}" && "$2" == *"${MOCK_PULL_FAIL}"* ]]; then exit 1; fi
 if [[ " $* " == *" ps -q celery_beat"* ]]; then printf 'beat-cid\n'; exit 0; fi
 if [[ " $* " == *" inspect -f {{.State.Running}} "* ]]; then printf 'true\n'; exit 0; fi
 if [[ " $* " == *" inspect -f {{.State.StartedAt}} "* ]]; then printf '2026-01-01T00:00:00Z\n'; exit 0; fi
@@ -122,6 +123,27 @@ grep -q 'image prune\|system prune' "${scratch}/docker.log" && fail "blanket pru
 run_deploy IMAGE_TAG=cur MOCK_MIGRATE_FAIL=1 && fail "failed migration was accepted"
 grep -q ' up -d --remove-orphans' "${scratch}/docker.log" && fail "new stack started after a failed migration"
 grep -q '^rmi ' "${scratch}/docker.log" && fail "pruned after a failed migration"
+
+# MinIO's image is gone from the public registries. A server without it restores
+# our GHCR copy, under the name both compose files use, before anything stops.
+minio_name='minio/minio:RELEASE.2024-10-13T13-34-11Z'
+minio_copy='ghcr.io/parhambeik/portfolio-minio@sha256:477acdac119305949d9a6f5f3fbe2d8029e18c5e39de11034d3ffec03cc69e48'
+for file in docker-compose.yml docker-compose.prod.yml; do
+  grep -qx "    image: ${minio_name}" "${source_dir}/${file}" || fail "${file} names another MinIO image than deploy.sh restores"
+done
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur || fail "deploy without the MinIO image did not succeed"
+grep -qx "tag ${minio_copy} ${minio_name}" "${scratch}/docker.log" || fail "MinIO copy not tagged for compose"
+pull_at="$(line_of "^pull ${minio_copy}\$")"; stop_at="$(line_of ' stop celery_beat')"
+[[ -n "${pull_at}" ]] && (( pull_at < stop_at )) || fail "MinIO not restored before the stop"
+
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur MOCK_PRESENT="${minio_name}" || fail "deploy with the MinIO image did not succeed"
+grep -q 'portfolio-minio' "${scratch}/docker.log" && fail "MinIO fetched although the server has it"
+
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur MOCK_PULL_FAIL=portfolio-minio && fail "deploy went on without a MinIO image"
+grep -q ' stop celery_beat' "${scratch}/docker.log" && fail "stack stopped although MinIO could not be restored"
 
 # A manual deploy with only BACKEND_IMAGE builds just the frontend.
 : >"${scratch}/docker.log"

@@ -67,6 +67,23 @@ for app in portfolio bama; do
   done
 done
 
+# No public registry serves this image any more, and GHCR (deploy.sh's source)
+# is not always reachable from Iran. `docker load -i <file>` brings it back.
+minio_image="minio/minio:RELEASE.2024-10-13T13-34-11Z"
+minio_tar="${ARCHIVE_DIR}/images/minio-RELEASE.2024-10-13T13-34-11Z-amd64.tar"
+if [[ ! -f "${minio_tar}" ]]; then
+  echo "==> Saving the MinIO image (59 MB, once)..."
+  mkdir -p "${ARCHIVE_DIR}/images"
+  # shellcheck disable=SC2029  # the image name is meant to expand here
+  ssh "${VPS_HOST}" "docker save ${minio_image}" >"${minio_tar}.partial"
+  # Every part of the image is named by its own SHA-256.
+  tar -tf "${minio_tar}.partial" | grep '^blobs/sha256/.' | while read -r blob; do
+    actual_hash="$(tar -xOf "${minio_tar}.partial" "${blob}" | shasum -a 256 | awk '{print $1}')"
+    [[ "${actual_hash}" == "${blob##*/}" ]] || { echo "ERROR: Damaged MinIO image part ${blob}" >&2; exit 1; }
+  done
+  mv "${minio_tar}.partial" "${minio_tar}"
+fi
+
 if ssh "${VPS_HOST}" 'test -d /opt/archive/2026-10-15'; then
   echo "==> Pulling retired-app archive (/opt/archive/2026-10-15)..."
   mkdir -p "${ARCHIVE_DIR}/retired-apps/2026-10-15"
