@@ -1,0 +1,14 @@
+*/5 * * * * /opt/apps/portfolio-repo/portfolio-saas/scripts/watchdog_prices.sh >> /var/log/portfolio-watchdog.log 2>&1
+0 * * * * /opt/apps/portfolio-repo/portfolio-saas/scripts/ops_check.sh >> /var/log/portfolio-ops-check.log 2>&1
+* * * * * /opt/apps/portfolio-repo/portfolio-saas/scripts/ops_metrics.sh >> /var/log/vps-metrics.err 2>&1
+15 3 * * * /usr/local/sbin/vps-backup.sh >> /var/log/vps-backup.log 2>&1
+50 1 * * 5 /usr/local/sbin/vps-self-optimize.sh >> /var/log/vps-self-optimize.log 2>&1
+* * * * * /usr/local/sbin/vps-throttle-guard.sh >> /var/log/vps-throttle.log 2>&1
+35 4 * * * /usr/local/sbin/vps-scorecard.py > /var/log/vps-scorecard.md 2>&1
+20 2 1 * * /usr/local/sbin/vps-export-monthly.sh >> /var/log/vps-parquet.log 2>&1
+*/5 * * * * /opt/apps/vps-datamoat/collect.py --source crypto >> /var/log/vps-datamoat.log 2>&1
+2-59/5 * * * * /opt/apps/vps-datamoat/collect.py --source tgju >> /var/log/vps-datamoat.log 2>&1
+10,40 * * * * /opt/apps/vps-datamoat/collect.py --source sheypoor_cars >> /var/log/vps-datamoat.log 2>&1
+25,55 * * * * /opt/apps/vps-datamoat/collect.py --source sheypoor_realestate >> /var/log/vps-datamoat.log 2>&1
+30-59 5 * * 6,0,1,2,3 /opt/apps/vps-datamoat/collect.py --source tsetmc >> /var/log/vps-datamoat.log 2>&1
+* 6,7,8 * * 6,0,1,2,3 /opt/apps/vps-datamoat/collect.py --source tsetmc >> /var/log/vps-datamoat.log 2>&1

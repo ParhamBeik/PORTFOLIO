@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# /usr/local/sbin/app-release <app> <sha> [ghcr-user] [image-dir|local]
+set -euo pipefail
+
+app="${1:-}" sha="${2:-}" ghcr_user="${3:-gh-runner}" imgdir="${4:-}" token=""
+case "$app" in
+  twitter)   dir=/opt/apps/twitter-project;  script=scripts/deploy_vps.sh;              images=tweeter_data_fetcher ;;
+  bama)      dir=/opt/apps/BAMA_ADS_SCRAPER; script=bama-saas/deploy/vps_pull_deploy.sh; images=bama_ads_scraper ;;
+  portfolio) dir=/opt/apps/portfolio-repo;   script=portfolio-saas/scripts/deploy.sh;   images=portfolio ;;
+  news)      dir=/opt/apps/news-intel;       script=deploy/release.sh;                 images=news_analysis ;;
+  *) echo "usage: app-release twitter|bama|portfolio|news <40-char sha>" >&2; exit 2 ;;
+esac
+[[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "FATAL: <sha> must be a full commit SHA" >&2; exit 2; }
+
+if [ ! -t 0 ] && IFS= read -r -t 2 token && [ -n "$token" ]; then
+  DOCKER_CONFIG="$(mktemp -d)"; export DOCKER_CONFIG
+  trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+  printf '%s' "$token" | docker login ghcr.io -u "$ghcr_user" --password-stdin >/dev/null
+fi
+
+git() { command git -c safe.directory="$dir" -C "$dir" "$@"; }
+if [ -f "/tmp/${app}.bundle" ]; then
+  git fetch --quiet "/tmp/${app}.bundle" "HEAD:refs/remotes/origin/main"
+  rm -f "/tmp/${app}.bundle"
+elif ! git merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
+  git fetch --quiet origin main
+fi
+git merge-base --is-ancestor "$sha" origin/main 2>/dev/null \
+  || { echo "FATAL: $sha is not on origin/main" >&2; exit 1; }
+prev="$(cat "$dir/.release" 2>/dev/null || true)"
+git checkout --quiet --force "$sha"
+echo "releasing $app $(git log -1 --format='%h %s')"
+
+# Backend image = a dependency base + this release's code.
+# The base is built once per dependency-file version (as root, so installs work)
+# and keeps a fixed layer count; each release only copies code onto it. Before,
+# every release stacked on the previous one: layers grew toward Docker's 127
+# limit and deleted files stayed in /app forever.
+build_overlay() {
+  local seed="$1" target_ref="$2" ctx="$3" req_name="$4" install_cmd="$5" user="$6" app_dir_cmd="$7" copy_owner="$8"
+  docker image inspect "$target_ref" >/dev/null 2>&1 && return 0
+  local key; key="$(sha256sum "$ctx/$req_name" | cut -c1-12)"
+  local deps="local/${app}-deps:$key"
+  local df; df="$(mktemp /tmp/df-overlay.XXXXXX)"
+  if ! docker image inspect "$deps" >/dev/null 2>&1; then
+    local from; from="$(docker images "local/${app}-deps" --format '{{.Repository}}:{{.Tag}}' | head -1)"
+    echo "building dependency base $deps from ${from:-$seed}"
+    {
+      echo "FROM ${from:-$seed}"
+      echo "USER root"
+      echo "COPY $req_name /tmp/deps/$req_name"
+      echo "RUN $install_cmd && rm -rf /tmp/deps"
+      echo "RUN rm -rf /app && $app_dir_cmd"
+      echo "USER $user"
+    } > "$df"
+    docker build -q -t "$deps" -f "$df" "$ctx"
+  fi
+  { echo "FROM $deps"; echo "COPY ${copy_owner:+--chown=$copy_owner }. /app/"; } > "$df"
+  docker build -q -t "$target_ref" -f "$df" "$ctx"
+  rm -f "$df"
+}
+
+build_local() {
+  local pip_mirror="https://mirror-pypi.runflare.com/simple/"
+  if [ "$app" = "portfolio" ]; then
+    local bref="ghcr.io/parhambeik/portfolio-backend:$sha"
+    local fref="ghcr.io/parhambeik/portfolio-frontend:$sha"
+    build_overlay "portfolio-saas-backend:latest" "$bref" "$dir/portfolio-saas/backend" "requirements.txt" \
+      "/opt/venv/bin/python -m ensurepip >/dev/null && /opt/venv/bin/python -m pip install -q --no-cache-dir -i $pip_mirror -r /tmp/deps/requirements.txt && /opt/venv/bin/python -m pip uninstall -y -q pip" \
+      appuser "mkdir -p /app/staticfiles && chown appuser:appuser /app /app/staticfiles" "appuser:appuser"
+    if ! docker image inspect "$fref" >/dev/null 2>&1; then
+      if [ -n "$prev" ] && git diff --quiet "$prev" "$sha" -- portfolio-saas/frontend 2>/dev/null; then
+        docker tag "portfolio-saas-frontend:latest" "$fref"
+      else
+        docker build -q -t "$fref" -f "$dir/portfolio-saas/frontend/Dockerfile.prod" "$dir/portfolio-saas/frontend"
+      fi
+    fi
+  elif [ "$app" = "bama" ]; then
+    local aref="ghcr.io/parhambeik/bama_ads_scraper-app:$sha"
+    local fref="ghcr.io/parhambeik/bama_ads_scraper-frontend:$sha"
+    build_overlay "bama-saas-django:latest" "$aref" "$dir/bama-saas" "pyproject.toml" \
+      "python -c \"import tomllib, pathlib; p = tomllib.loads(pathlib.Path('/tmp/deps/pyproject.toml').read_text())['project']; x = p['optional-dependencies']; print('\\n'.join(p['dependencies'] + x['ml']))\" > /tmp/deps/requirements.txt && pip install -q --no-cache-dir -i $pip_mirror -r /tmp/deps/requirements.txt" \
+      app "mkdir -p /app" ""
+    if ! docker image inspect "$fref" >/dev/null 2>&1; then
+      if [ -n "$prev" ] && git diff --quiet "$prev" "$sha" -- bama-saas/ui/web 2>/dev/null; then
+        docker tag "bama-saas-frontend:latest" "$fref"
+      else
+        docker build -q --build-arg "VITE_SITE_URL=https://bama.parhambm.ir" -t "$fref" -f "$dir/bama-saas/ui/web/Dockerfile.prod" "$dir/bama-saas/ui/web"
+      fi
+    fi
+  fi
+}
+
+if [ "$imgdir" = "local" ]; then
+  build_local
+fi
+
+IMAGE_TAG="$sha" bash "$dir/$script"
+echo "$sha" > "$dir/.release"
+
+docker images --filter "reference=ghcr.io/parhambeik/$images-*" --format '{{.Repository}}' | sort -u |
+  while read -r repo; do
+    docker images "$repo" --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | grep -v ':latest$' |
+      sort -r | tail -n +6 | cut -f2 | xargs -r docker rmi >/dev/null 2>&1 || true
+  done
+docker images "local/${app}-deps" --format '{{.Repository}}:{{.Tag}}' | tail -n +3 | xargs -r docker rmi >/dev/null 2>&1 || true
+docker image prune -f >/dev/null

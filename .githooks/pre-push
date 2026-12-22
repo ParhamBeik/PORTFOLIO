@@ -16,4 +16,4 @@ echo "pre-push: agent config copies in sync"
 (cd "$root" && python3 .github/scripts/check_agent_config_sync.py) || fail "Agent config sync"
 
 echo "pre-push: shell script lint"
-(cd "$root/portfolio-saas" && shellcheck --severity=warning scripts/*.sh frontend/scripts/*.sh) || fail "Shell lint"
+(cd "$root/portfolio-saas" && shellcheck --severity=warning scripts/*.sh frontend/scripts/*.sh ops/host/*.sh ops/host/app-release) || fail "Shell lint"
