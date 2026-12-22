@@ -3542,3 +3542,203 @@ def test_member_caps_refuse_the_row_past_the_limit_and_honour_the_multiplier(
     assert client.post("/api/accounts/", {"name": "Second"}, format="json").status_code == 201
     assert commit("p-2", "half_coin").status_code == 201
     assert Holding.objects.filter(account__user=user).count() == 2
+
+
+# ----------------------------------------------------------------------
+# A wrongly recorded opening, corrected and then sold
+# The family's own case: four "one-gram" coins that were really two one-gram and
+# two quarter coins, recorded with no cost, then sold with other quarter coins.
+
+
+def _coin_days(prices, days=3):
+    """Closed days with their own coin prices: `[(day, {key: price})]`, oldest first."""
+    from marketdata.jalali import from_gregorian, tehran_day
+
+    out = []
+    for back in range(days, 0, -1):
+        day = tehran_day() - dt.timedelta(days=back)
+        closes = {key: price - back * 1000 for key, price in prices.items()}
+        for key, close in closes.items():
+            Asset.objects.filter(key=key).update(brs_symbol=f"T_{key}")
+            GoldCurrencyHistory.objects.create(
+                symbol=f"T_{key}", date=from_gregorian(day),
+                close_price=Decimal(close), unit="تومان",
+            )
+        out.append((day, closes))
+    return out
+
+
+def _record_day(user, account, day, total):
+    from marketdata.jalali import tehran_midnight
+
+    return Snapshot.objects.create(
+        user=user, account=account, total_value_tomans=Decimal(total),
+        timestamp=tehran_midnight(day) + dt.timedelta(hours=12),
+    )
+
+
+def _chart(client, account=None):
+    scope = f"&account={account.pk}" if account else ""
+    body = client.get(f"/api/snapshots/?days=30{scope}").json()
+    return {row["date"]: Decimal(row["total"]) for row in body["series"]}, body
+
+
+def _held(account):
+    return {
+        h.asset.key: h.quantity
+        for h in Holding.objects.filter(account=account).select_related("asset")
+    }
+
+
+def test_a_miscounted_opening_is_corrected_and_then_sold(
+    asset_catalog, make_user, write_prices
+):
+    user = make_user(email="coins@test.test")
+    client = _client(user)
+    mother = Account.objects.create(user=user, name="Mother")
+    father = Account.objects.create(user=user, name="Father")
+    prices = {"one_gram_coin": 30_000_000, "quarter_coin": 60_000_000}
+    days = _coin_days(prices)
+    write_prices({**prices, "quarter_coin_pre86": 55_000_000})
+    started = timezone.now() - dt.timedelta(days=60)
+
+    def opening(account, key, quantity):
+        return create_ledger_entry(
+            account=account, asset=asset_catalog[key], kind="opening_position",
+            quantity=quantity, occurred_at=started, source="system",
+        )
+
+    grams = opening(mother, "one_gram_coin", 4)
+    quarters = opening(mother, "quarter_coin", 8)
+    opening(mother, "quarter_coin_pre86", 2)
+    opening(father, "quarter_coin", 3)
+    stored = []
+    for day, p in days:
+        hers = 4 * p["one_gram_coin"] + 8 * p["quarter_coin"] + 2 * 55_000_000
+        stored += [
+            _record_day(user, mother, day, hers),
+            _record_day(user, None, day, hers + 3 * p["quarter_coin"]),
+        ]
+    before, before_all = _chart(client, mother)[0], _chart(client)[0]
+
+    # Correct the two counts.
+    ledger = f"/api/accounts/{mother.pk}/ledger"
+    for entry, quantity in ((grams, "2"), (quarters, "10")):
+        response = client.patch(f"{ledger}/{entry.pk}/", {"quantity": quantity}, format="json")
+        assert response.status_code == 200, response.data
+    assert _held(mother) == {"one_gram_coin": 2, "quarter_coin": 10, "quarter_coin_pre86": 2}
+    grams.refresh_from_db()
+    assert [r["quantity_atomic"] for r in grams.revisions] == [4]
+
+    # Every recorded day moves by the coins' own prices that day, so the line has
+    # no step on the day of the correction, for her portfolio or for all of them.
+    after, body = _chart(client, mother)
+    after_all = _chart(client)[0]
+    for day, p in days:
+        moved = 2 * (p["quarter_coin"] - p["one_gram_coin"])
+        assert after[day.isoformat()] - before[day.isoformat()] == moved
+        assert after_all[day.isoformat()] - before_all[day.isoformat()] == moved
+    assert Decimal(body["net_flows"]) == 0
+    mother.refresh_from_db()
+    assert mother.cash_balance_tomans == 0
+    assert mother.track_cash is False
+    # The recorded totals themselves are kept as they were written.
+    for row in stored:
+        total = row.total_value_tomans
+        row.refresh_from_db()
+        assert row.total_value_tomans == total
+
+    # Sell the four coins that were really there, two more quarters, and one of his.
+    def sell(account, key, quantity):
+        return client.post(
+            f"/api/accounts/{account.pk}/trades/",
+            {"asset_key": key, "side": "sell", "quantity": quantity,
+             "price_tomans": str(prices[key])},
+            format="json",
+        )
+
+    assert sell(mother, "one_gram_coin", "3").status_code == 400
+    assert _held(mother)["one_gram_coin"] == 2
+    for account, key, quantity in (
+        (mother, "one_gram_coin", "2"), (mother, "quarter_coin", "4"),
+        (father, "quarter_coin", "1"),
+    ):
+        response = sell(account, key, quantity)
+        assert response.status_code == 201, response.data
+    assert sell(mother, "quarter_coin", "7").status_code == 400
+    assert _held(mother) == {"quarter_coin": 6, "quarter_coin_pre86": 2}
+    assert _held(father) == {"quarter_coin": 2}
+
+    # What she paid is unknown, so no profit is claimed for the sale.
+    assets = client.get(f"/api/accounts/{mother.pk}/performance/").data["assets"]
+    assert assets["quarter_coin"]["cost_basis_known"] is False
+    assert assets["quarter_coin"]["realized_pnl_tomans"] is None
+
+    # A later correction cannot leave fewer coins than were already sold.
+    response = client.patch(f"{ledger}/{quarters.pk}/", {"quantity": "3"}, format="json")
+    assert response.status_code == 400
+    assert _held(mother)["quarter_coin"] == 6
+
+
+def test_an_entry_on_the_wrong_asset_is_moved_to_the_right_one(
+    ledger_account, asset_catalog, make_user, write_prices
+):
+    client = _client(ledger_account.user)
+    prices = {"one_gram_coin": 30_000_000, "quarter_coin": 60_000_000}
+    days = _coin_days(prices)
+    write_prices({**prices, "kama_stock": 1200})
+    entry = create_ledger_entry(
+        account=ledger_account, asset=asset_catalog["one_gram_coin"],
+        kind="opening_position", quantity=4, unit_price_tomans=30_000_000,
+        cost_basis_tomans=20_000_000, source="system",
+        occurred_at=timezone.now() - dt.timedelta(days=60),
+    )
+    for day, p in days:
+        _record_day(ledger_account.user, ledger_account, day, 4 * p["one_gram_coin"])
+    url = f"/api/accounts/{ledger_account.pk}/ledger/{entry.pk}/"
+
+    stranger = make_user(email="stranger@test.test")
+    Asset.objects.create(
+        key="their_coin", name="Theirs", asset_class="Gold", is_manual=True, owner=stranger,
+    )
+    for refused in ("their_coin", "no_such_coin", "kama_stock", "house_asset", "swiss_gold_bar_1g"):
+        response = client.patch(url, {"asset_key": refused}, format="json")
+        assert response.status_code == 400, refused
+    assert client.patch(url, {"quantity": "1.5"}, format="json").status_code == 400
+    assert _held(ledger_account) == {"one_gram_coin": 4}
+
+    response = client.patch(url, {"asset_key": "quarter_coin", "quantity": "2"}, format="json")
+    assert response.status_code == 200, response.data
+    assert _held(ledger_account) == {"quarter_coin": 2}
+    entry.refresh_from_db()
+    assert entry.revisions[0]["asset_id"] == asset_catalog["one_gram_coin"].pk
+    assert entry.revisions[0]["quantity_atomic"] == 4
+    # The worth of the wrong coin goes; what was paid stays.
+    assert entry.price_tomans is None
+    assert entry.cost_basis_tomans == 20_000_000
+    chart = _chart(client, ledger_account)[0]
+    for day, p in days:
+        assert chart[day.isoformat()] == 2 * p["quarter_coin"]
+
+
+def test_a_correction_leaves_days_recorded_before_the_entry_alone(
+    ledger_account, asset_catalog, write_prices
+):
+    """An entry typed today was in none of the totals recorded before it."""
+    client = _client(ledger_account.user)
+    prices = {"quarter_coin": 60_000_000}
+    days = _coin_days(prices)
+    write_prices(prices)
+    for day, _ in days:
+        _record_day(ledger_account.user, ledger_account, day, 5_000_000)
+    entry = create_ledger_entry(
+        account=ledger_account, asset=asset_catalog["quarter_coin"],
+        kind="opening_position", quantity=3,
+        occurred_at=timezone.now() - dt.timedelta(days=60),
+    )
+    response = client.patch(
+        f"/api/accounts/{ledger_account.pk}/ledger/{entry.pk}/", {"quantity": "2"}, format="json",
+    )
+    assert response.status_code == 200, response.data
+    chart = _chart(client, ledger_account)[0]
+    assert [chart[day.isoformat()] for day, _ in days] == [5_000_000] * 3

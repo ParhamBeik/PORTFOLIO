@@ -15,6 +15,8 @@ import {
   addProperty,
   createLedgerEntry,
   ensureAsset,
+  getPerformance,
+  latestPrices,
   listAssets,
   searchAssetCatalog,
   trade,
@@ -99,6 +101,8 @@ const stepsFor = (isCashMove) =>
   isCashMove
     ? ["category", "action", "amount", "review"]
     : ["category", "asset", "action", "amount", "review"];
+
+const count = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 6 });
 
 /** A big, obvious choice tile — the step-1 and step-3 control. */
 function Choice({ label, hint, title, selected, onClick, testId, disabled = false }) {
@@ -239,7 +243,20 @@ export default function AddTransactionDialog({
   // Manual assets have no feed, so their price is something only the user knows.
   // Everything else is priced from the market for the chosen date unless the user
   // explicitly overrides it.
-  const priceIsMine = !!asset?.is_manual || ownPrice;
+  const selling = action === "sell";
+  const prices = useApi(latestPrices, [], { enabled: selling });
+  const performance = useApi(() => getPerformance(targetAccountId), [targetAccountId], {
+    enabled: selling && !!targetAccountId,
+  });
+  // A sale starts from the price now. A back-dated one starts empty, because
+  // today's price is the wrong number for it and the server knows that day's.
+  const priceNow = Number(prices.data?.[assetKey]);
+  const suggested = selling && !form.when && priceNow > 0 ? String(Number(priceNow.toFixed(4))) : "";
+  const price = selling && !ownPrice ? suggested : form.price;
+  // What is on screen is what gets recorded, so a price the user can see is sent.
+  const priceIsMine = !!asset?.is_manual || ownPrice || !!suggested;
+  const held = Number(holding?.quantity || 0);
+  const costUnknown = selling && performance.data?.assets?.[assetKey]?.cost_basis_known === false;
   // The exchange quotes stocks in Rial and the backend stores that verbatim;
   // every other asset is Toman. `tse_symbol` is the same discriminator the
   // server uses (marketdata.currency.is_tse_priced), so the two cannot drift.
@@ -296,6 +313,7 @@ export default function AddTransactionDialog({
     setAssetKey(key);
     setPicked(row && row.key === key ? row : null);
     setNewProperty(asNewProperty);
+    setOwnPrice(false);
     const next = actionsFor(row || catalog.find((a) => a.key === key), asNewProperty);
     setAction(next[0]);
     setStep(steps.indexOf("action"));
@@ -339,8 +357,12 @@ export default function AddTransactionDialog({
     if (!targetAccountId) return false;
     // A revaluation writes to a holding row; without one there is nothing to mark.
     if (asset?.is_house && !newProperty && !holding) return false;
-    return !needsPrice || !priceIsMine || positive(form.price);
+    return !needsPrice || !priceIsMine || positive(price);
   };
+
+  // A stock's unit price is Rial, so the total is Rial/10. Printing both with
+  // toman() overstated a stock purchase tenfold on the confirmation screen.
+  const lineTotal = (Number(form.quantity) * Number(price)) / (priceIsRial ? 10 : 1);
 
   // One template per sentence shape, so Persian can put the verb, the
   // quantity and the date where its grammar wants them.
@@ -375,7 +397,6 @@ export default function AddTransactionDialog({
       const start = targetAccount?.tracking_started_at;
       const asOf = start ? jalaliLabel(toJalali(new Date(start))) : today ? t("today") : when;
       // An opening adds to what is held; "already hold 50" read as replacing 100,000.
-      const held = Number(holding?.quantity || 0);
       if (held > 0) {
         return t("Add {q} {name} you already owned — {total} in all, as of {when}.", {
           q: form.quantity, name, when: asOf,
@@ -385,20 +406,15 @@ export default function AddTransactionDialog({
       return t("Record that you already hold {q} {name} — as of {when}.", { q: form.quantity, name, when: asOf });
     }
     const verb = t({ buy: "Buy", sell: "Sell" }[action] || "Record");
-    // A stock's unit price is Rial, so the total is Rial/10. Printing both with
-    // toman() overstated a stock purchase tenfold on the confirmation screen.
-    const lineTotal = priceIsRial
-      ? (Number(form.quantity) * Number(form.price)) / 10
-      : Number(form.quantity) * Number(form.price);
     const vars = { verb, q: form.quantity, name, when };
-    if (priceIsMine && !form.price) {
+    if (priceIsMine && !price) {
       // "at today's market price" was wrong the moment the box was ticked.
       return t(action === "sell" ? "{verb} {q} {name} — enter the price you sold at." : "{verb} {q} {name} — enter the price you paid.", vars);
     }
-    if (priceIsMine && form.price) {
+    if (priceIsMine && price) {
       // "now" reads as a time, not a date: "at the market price for that
       // date — now" was the sentence this used to print for the commonest case.
-      Object.assign(vars, { price: Number(form.price).toLocaleString(), unit: t(priceUnitLabel), total: toman(lineTotal) });
+      Object.assign(vars, { price: Number(price).toLocaleString(), unit: t(priceUnitLabel), total: toman(lineTotal) });
       return t(today ? "{verb} {q} {name} at {price} {unit} each — {total}." : "{verb} {q} {name} on {when} at {price} {unit} each — {total}.", vars);
     }
     return t(today ? "{verb} {q} {name} at today's market price." : "{verb} {q} {name} on {when} at that day's market price.", vars);
@@ -480,7 +496,7 @@ export default function AddTransactionDialog({
           quantity: form.quantity,
           note: form.note,
           timestamp: occurredAt,
-          priceTomans: priceIsMine ? form.price : null,
+          priceTomans: priceIsMine ? price : null,
         });
       }
       await onSaved?.();
@@ -684,7 +700,7 @@ export default function AddTransactionDialog({
                   hint={ACTIONS[k].hint}
                   selected={action === k}
                   // A single choice: picking it is the answer, so move on.
-                  onClick={() => { setError(null); setAction(k); setStep((s) => s + 1); }}
+                  onClick={() => { setError(null); setOwnPrice(false); setAction(k); setStep((s) => s + 1); }}
                   disabled={k === "sell" && Number(holding?.quantity || 0) <= 0}
                   testId={`add-transaction-action-${k}`}
                 />
@@ -832,7 +848,7 @@ export default function AddTransactionDialog({
               )}
               {needsPrice && (
                 <>
-                  {!asset?.is_manual && (
+                  {!asset?.is_manual && !selling && (
                     <label className="flex items-center gap-2 text-sm">
                       <input
                         type="checkbox"
@@ -840,25 +856,35 @@ export default function AddTransactionDialog({
                         onChange={(e) => setOwnPrice(e.target.checked)}
                         data-testid="add-transaction-own-price"
                       />
-                      {t(action === "sell" ? "I sold at a different price than the market" : "I paid a different price than the market")}
+                      {t("I paid a different price than the market")}
                     </label>
                   )}
-                  {priceIsMine ? (
-                    <Field label={t("Price for one ({unit})", { unit: t(priceUnitLabel) })}>
+                  {priceIsMine || selling ? (
+                    <Field
+                      label={t("Price for one ({unit})", { unit: t(priceUnitLabel) })}
+                      hint={!selling || (ownPrice && !price) ? undefined
+                        : suggested && !ownPrice ? "This is the price now. Change it if you sold at another price."
+                        : !price && !asset?.is_manual ? "Leave it empty to use the market price of that date."
+                        : undefined}
+                    >
                       <Input
                         label="Unit price"
                         type="number"
                         step="any"
                         className="w-full"
-                        value={form.price}
-                        onChange={set("price")}
+                        value={price}
+                        onChange={(e) => {
+                          // Emptying a sale's box on a past date goes back to that day's market price.
+                          if (selling) setOwnPrice(e.target.value !== "" || !form.when);
+                          set("price")(e);
+                        }}
                         data-testid="add-transaction-price"
                       />
-                      {Number(form.price) > 0 && Number(form.quantity) > 0 && (
+                      {!selling && Number(price) > 0 && Number(form.quantity) > 0 && (
                         <p className="mt-1 text-xs text-muted" data-testid="add-transaction-total">
                           {/* In Toman like the summary below it: a Rial total over a Toman
                               summary read as two different amounts. */}
-                          {t("Total")}: {toman(priceIsRial ? (Number(form.price) * Number(form.quantity)) / 10 : Number(form.price) * Number(form.quantity))}
+                          {t("Total")}: {toman(lineTotal)}
                         </p>
                       )}
                     </Field>
@@ -868,6 +894,28 @@ export default function AddTransactionDialog({
                     </p>
                   )}
                 </>
+              )}
+              {selling && (
+                <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm" data-testid="add-transaction-sale">
+                  <dt className="text-muted">{t("You hold now")}</dt>
+                  <dd className="text-end" data-testid="add-transaction-sale-held">{count(held)}</dd>
+                  <dt className="text-muted">{t("Left after this sale")}</dt>
+                  <dd className="text-end" data-testid="add-transaction-sale-left">{count(held - Number(form.quantity))}</dd>
+                  <dt className="text-muted">{t("Money received")}</dt>
+                  <dd className="text-end font-medium" data-testid="add-transaction-sale-money">
+                    {Number(price) > 0 ? toman(lineTotal) : "—"}
+                  </dd>
+                </dl>
+              )}
+              {selling && targetAccount?.track_cash === false && (
+                <p className="text-xs text-muted" data-testid="add-transaction-sale-no-cash">
+                  {t("This portfolio does not track cash, so the money is not added to it.")}
+                </p>
+              )}
+              {costUnknown && (
+                <p className="text-sm text-[var(--c-warn-text)]" data-testid="add-transaction-sale-no-cost">
+                  {t("What you paid for this is not recorded, so no profit or loss is shown for this sale.")}
+                </p>
               )}
               {/* What was PAID, for something being declared rather than
                   bought. Without it an opening is cost-basis-unknown by

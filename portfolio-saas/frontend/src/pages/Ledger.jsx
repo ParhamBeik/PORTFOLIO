@@ -336,6 +336,16 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
     CASH_KINDS.includes(row.kind) ? ["opening_cash", "deposit", "withdrawal", "fee"] :
       ["opening_position", "buy", "sell", ...(row.kind === "rights_issue" ? ["rights_issue"] : [])];
   const [quantity, setQuantity] = useState(String(Number(row.quantity ?? 0)));
+  // The wrong coin was picked: the entry is right in everything but its asset.
+  const [assetKey, setAssetKey] = useState(row.asset_key || "");
+  const canChangeAsset = !!row.asset_key && !row.is_house && !row.is_synthetic && !cash && !costOnly;
+  const catalog = useApi(listAssets, [], { enabled: canChangeAsset });
+  const savedAsset = catalog.data?.find((a) => a.key === row.asset_key);
+  // Same kind and same price unit, so the prices already typed still mean the same.
+  const assetOptions = savedAsset
+    ? catalog.data.filter((a) => !a.is_house && a.asset_class === savedAsset.asset_class && a.quote_unit === savedAsset.quote_unit)
+    : [];
+  const chosenAsset = assetOptions.find((a) => a.key === assetKey);
   // A property is described by two numbers and this dialog only ever offered
   // one, so its size was the one thing about it nobody could correct.
   const [areaSqm, setAreaSqm] = useState(
@@ -353,7 +363,7 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
   // whole-unit rule is asked of the asset and never of the house.
   const qtyOpts = {
     allowZero: Boolean(row.is_synthetic),
-    step: row.is_house ? "any" : row.quantity_step,
+    step: row.is_house ? "any" : (chosenAsset?.quantity_step ?? row.quantity_step),
   };
   const qtyMessage = quantityError(quantity, qtyOpts);
 
@@ -379,6 +389,7 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
           // Send only what changed: the date picker yields midnight, so echoing
           // an untouched date would move the trade's time and reorder its day.
           ...(kind !== row.kind ? { kind } : {}),
+          ...(canChangeAsset && assetKey !== row.asset_key ? { asset_key: assetKey } : {}),
           ...(Number(targetAccount) !== row.account_id ? { target_account_id: Number(targetAccount) } : {}),
           ...(when && when !== row.occurred_at ? { occurred_at: when } : {}),
           ...(tradeKind ? { unit_price_tomans: price } : {}),
@@ -423,6 +434,13 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
           <Field label="Portfolio"><Select label="Portfolio" value={targetAccount} onChange={(e) => setTargetAccount(e.target.value)} data-testid="ledger-edit-account" className="w-full">
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select></Field>
+          {canChangeAsset && assetOptions.length > 1 && (
+            <Field label="Asset" hint={assetKey !== row.asset_key ? "Past days are corrected too, so this does not show as a profit or a loss." : undefined}>
+              <Select label="Asset" value={assetKey} onChange={(e) => setAssetKey(e.target.value)} data-testid="ledger-edit-asset" className="w-full">
+                {assetOptions.map((a) => <option key={a.key} value={a.key}>{assetLabel(a)}</option>)}
+              </Select>
+            </Field>
+          )}
           <Field label="Type"><Select label="Type" value={kind} onChange={(e) => changeKind(e.target.value)} data-testid="ledger-edit-kind" className="w-full">
             {kindOptions.map((k) => <option key={k} value={k}>{KIND_LABEL[k] ? translate(KIND_LABEL[k], lang) : humanize(k)}</option>)}
           </Select></Field>

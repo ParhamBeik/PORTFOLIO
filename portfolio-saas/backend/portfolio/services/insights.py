@@ -118,8 +118,9 @@ def net_worth_trend(user, account=None, days: int = 7) -> dict:
     if len(recent) < 2:
         return {"severity": "info", "message": "Not enough history yet.", "delta_pct": 0}
     newest, oldest = recent[0], recent[-1]
-    old = oldest.total_value_tomans or Decimal("0")
-    new = newest.total_value_tomans or Decimal("0")
+    shifts = correction_shifts(user, account)
+    old = (oldest.total_value_tomans or Decimal("0")) + shifts.get(oldest.day.isoformat(), 0)
+    new = (newest.total_value_tomans or Decimal("0")) + shifts.get(newest.day.isoformat(), 0)
     if old <= 0:
         return {"severity": "info", "message": "Baseline still being built.", "delta_pct": 0}
     delta_pct = round(float((new - old) / old) * 100, 2)
@@ -130,6 +131,7 @@ def net_worth_trend(user, account=None, days: int = 7) -> dict:
     }
 
 
+from portfolio.services.price_history import correction_shifts
 from portfolio.services.valuation import get_latest_prices
 
 
