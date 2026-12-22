@@ -1,5 +1,8 @@
 // English UI string -> Persian. Keep keys exactly as rendered in English.
 export default {
+  "Counting Visitors": "شمارش بازدیدها",
+  "We count how many browsers visit for the first time, open the example portfolio, and come back in their second week, and how many accounts are confirmed. Only daily totals are kept, with no IP address, no identifier and no outside tracking company.": "می‌شماریم چند مرورگر برای اولین بار می‌آیند، سبد نمونه را باز می‌کنند و در هفته دوم برمی‌گردند، و چند حساب تأیید می‌شود. فقط جمع روزانه نگه داشته می‌شود؛ بدون نشانی IP، بدون شناسه و بدون هیچ شرکت ردیاب بیرونی.",
+  "Your browser remembers the date of its first visit and what it was already counted for. That note stays on your device. If your browser asks sites not to track you, it is not counted.": "مرورگر شما تاریخ اولین بازدید و چیزهایی را که قبلاً شمرده شده به یاد می‌سپارد. این یادداشت روی دستگاه خودتان می‌ماند. اگر مرورگرتان از سایت‌ها بخواهد شما را ردیابی نکنند، شمرده نمی‌شود.",
   "This is an example. The holdings are made up, and nothing here can be changed.": "این یک نمونه است. دارایی‌ها ساختگی‌اند و چیزی را نمی‌توان تغییر داد.",
   "Leave the example": "خروج از نمونه",
   "This is an example portfolio, so nothing in it can be changed.": "این یک سبد نمونه است و چیزی در آن قابل تغییر نیست.",

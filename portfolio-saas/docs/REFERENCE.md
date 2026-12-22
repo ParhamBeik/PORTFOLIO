@@ -119,6 +119,20 @@ fixed histogram ("p95 <= 750" = the bucket topping out at 750 ms). Rising
 `PERF_SLOW_REQUEST_MS` (1000) log a `perf {...}` WARNING; every response carries
 a `Server-Timing` header.
 
+### Counting visitors
+
+```bash
+python manage.py usage_report --weeks 8   # strangers, example openings, sign-ups, back in week two
+```
+
+`perf.DailyUsage` holds one total per Tehran day and event, so at most four small
+rows a day (about 1,500 a year, kept in full). It has no user, address or
+browser. The browser remembers what it was already counted for
+(`frontend/src/usage.js`), and a return is added to the day of its first visit.
+Browsers that ask not to be tracked, and browsers that already had a session,
+are not counted. The endpoint is public, so the totals can be inflated by
+someone who wants to; treat them as a guide.
+
 ## 5. Operator commands and switches
 
 | Feature | How to run / enable | What to know |

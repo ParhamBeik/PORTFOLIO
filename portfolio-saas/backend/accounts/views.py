@@ -36,6 +36,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.views import TokenObtainPairView
 
 from config.mail import mail_is_deliverable
+from perf import usage
 from portfolio.models import (
     Account,
     Asset,
@@ -657,6 +658,7 @@ class EmailConfirmView(APIView):
             return Response({"detail": CONFIRM_INVALID}, status=400)
         user.email_confirmed_at = timezone.now()
         user.save(update_fields=["email_confirmed_at"])
+        usage.count("signup")
         return Response({"detail": "Email confirmed. You can sign in now."})
 
 
@@ -799,6 +801,7 @@ class PasswordResetConfirmView(APIView):
         if user.email_confirmed_at is None:
             user.email_confirmed_at = timezone.now()
             fields.append("email_confirmed_at")
+            usage.count("signup")
         user.save(update_fields=fields)
         _revoke_all(user)
         return Response({"detail": "Password updated. Sign in with the new password."})

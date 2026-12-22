@@ -244,6 +244,8 @@ REST_FRAMEWORK = {
         # Browser timing beacons: unauthenticated (sendBeacon carries no
         # Authorization header), so per IP. A tab flushes about four times a
         # minute; this leaves room for a full office behind one NAT.
+        # One browser sends at most three of these, ever.
+        "usage": os.getenv("USAGE_THROTTLE", "10/min"),
         "perf_client": os.getenv("PERF_CLIENT_THROTTLE", "240/min"),
         # Token refresh and the CSRF bootstrap. Every page load and every
         # 30-minute access-token expiry refreshes, unauthenticated by design

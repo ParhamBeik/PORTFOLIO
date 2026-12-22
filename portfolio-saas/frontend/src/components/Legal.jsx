@@ -5,7 +5,7 @@ import { useApi } from "../useApi.js";
 
 // Bump when the wording below changes. Counsel review is required before any
 // paid plan; the free service runs on this text.
-const LAST_UPDATED = "2026-11-27";
+const LAST_UPDATED = "2026-12-23";
 
 
 export default function Legal({ kind, authed = false }) {
@@ -27,6 +27,9 @@ export default function Legal({ kind, authed = false }) {
             <h2 className="text-xl font-semibold text-text">{t("Data We Use")}</h2>
             <p>{t("We use account, portfolio, ledger, import, and diagnostic data to operate Holdings.")}</p>
             <p>{t("Your email address is used to sign you in and to send confirmation and password-reset links. We do not send marketing email.")}</p>
+            <h2 className="text-xl font-semibold text-text">{t("Counting Visitors")}</h2>
+            <p>{t("We count how many browsers visit for the first time, open the example portfolio, and come back in their second week, and how many accounts are confirmed. Only daily totals are kept, with no IP address, no identifier and no outside tracking company.")}</p>
+            <p>{t("Your browser remembers the date of its first visit and what it was already counted for. That note stays on your device. If your browser asks sites not to track you, it is not counted.")}</p>
             <h2 className="text-xl font-semibold text-text">{t("Your Rights")}</h2>
             <p>{t("You can export your account data, revoke sessions, or delete your account from the account menu.")}</p>
             <h2 className="text-xl font-semibold text-text">{t("Retention")}</h2>

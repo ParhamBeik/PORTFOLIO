@@ -4,6 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { auth, closeDemo, isDemo, mayHaveSession, me, openDemo, restoreSession, SESSION_EXPIRED_EVENT } from "./api.js";
 import { clearMobileData, hasOfflineSnapshot, isNative } from "./mobile.js";
 import { beginPage } from "./perf.js";
+import { countDemo, countVisit } from "./usage.js";
 import { Network } from "@capacitor/network";
 import { setErrorUser } from "./errorReporting.js";
 import { Loading } from "./components/ui.jsx";
@@ -137,6 +138,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    countVisit(mayHaveSession());
     if (mayHaveSession() || isDemo()) {
       // Most likely a member: fetch the app while the session is being checked.
       loadSignedIn().catch(() => {});
@@ -223,7 +225,10 @@ export default function App() {
         <Routes>
           {/* Not in the mobile app, which people install to sign in, and not to
               someone whose session just ended: both want the form. */}
-          {!isNative && !notice && <Route path="/" element={<Landing onDemo={async () => onAuthed(await openDemo())} />} />}
+          {!isNative && !notice && <Route path="/" element={<Landing onDemo={async () => {
+            onAuthed(await openDemo());
+            countDemo();
+          }} />} />}
           {/* A privacy policy nobody can read without an account is not a
               privacy policy. The signed-out tree was a single catch-all, so
               /privacy and /terms both answered with the sign-in form. */}

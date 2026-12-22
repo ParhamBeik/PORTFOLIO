@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import recorder, report
+from . import recorder, report, usage
 from .middleware import cached_market_state
 
 MAX_EVENTS = 200
@@ -90,6 +90,29 @@ class ClientPerfIngestView(APIView):
                             market_state=state, ms=ms, status=status)
             accepted += 1
         return Response({"accepted": accepted}, status=202)
+
+
+class UsageView(APIView):
+    """One anonymous event from a browser that has not reported it before.
+
+    `signup` is refused here: the server sees confirmed accounts itself.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "usage"
+
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        event, days = data.get("event"), data.get("days")
+        if event in ("visit", "demo"):
+            usage.count(event)
+        elif event == "returned" and type(days) is int and days in usage.WEEK_TWO:
+            usage.count(event, days_ago=days)
+        else:
+            return Response({"detail": "Unknown event."}, status=400)
+        return Response(status=204)
 
 
 def _aware(raw):
