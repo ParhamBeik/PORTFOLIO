@@ -45,6 +45,11 @@ from pg_stat_statements order by shared_blks_read desc limit 10;
 Postgres now also logs temp-file spills over 64 MB, queries over 2 s, lock waits
 and slow autovacuums (`docker logs portfolio-saas-db-1`).
 
+## Scheduled jobs and warnings
+
+What cron runs, how a warning reaches a person, and how to compare the server
+with git: [`ops/host/README.md`](../ops/host/README.md).
+
 ## What was changed and why
 
 | Change | Where | Evidence (2026-10-26) |

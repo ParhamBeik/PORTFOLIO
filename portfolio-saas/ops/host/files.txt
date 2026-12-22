@@ -8,3 +8,4 @@ vps-disk-watermark.sh   /usr/local/sbin/vps-disk-watermark.sh     755
 app-release             /usr/local/sbin/app-release               755
 datamoat-collect.py     /opt/apps/vps-datamoat/collect.py         755
 crontab.root            crontab:root                              -
+logrotate.conf          /etc/logrotate.d/portfolio-host           644

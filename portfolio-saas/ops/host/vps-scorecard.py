@@ -2,6 +2,7 @@
 import csv
 import glob
 import os
+import re
 import statistics
 import subprocess
 from datetime import datetime, timezone
@@ -41,7 +42,11 @@ b_sweep = run("docker exec bama-postgres psql -U postgres -d bama_saas -At -c \"
 throttles = 0
 if os.path.exists("/var/log/vps-throttle.log"):
     with open("/var/log/vps-throttle.log") as f:
-        throttles = sum(1 for line in f if "THROTTLE_PAUSE" in line or "THROTTLE_ACTIVE" in line)
+        throttles = sum(
+            1 for line in f
+            # PAUSE/ACTIVE: the guard before 2026-12-11. SOFT/STOP: the guard now.
+            if re.search(r"THROTTLE_(PAUSE|ACTIVE|SOFT|STOP)", line)
+        )
 
 print(f"# VPS Quantitative Scorecard ({datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')})")
 print(f"- **CPU (latest day avg):** {host_cpu_pct:.1f}% of 4 vCPUs ({total_cpu_pct:.1f}% / 400%) | Target: 75-85%")

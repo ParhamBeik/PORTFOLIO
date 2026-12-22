@@ -11,6 +11,18 @@ mkdir -p "${BACKUP_ROOT}/portfolio" "${BACKUP_ROOT}/bama"
 exec 9>"${BACKUP_ROOT}/.backup.lock"
 flock -n 9 || { echo "${TS_UTC} backup already running"; exit 0; }
 
+# Cron keeps only a log line, so a failure has to say so itself.
+app_dir="${PORTFOLIO_DIR:-/opt/apps/portfolio-repo/portfolio-saas}"
+alert_on_failure() {
+  local rc=$?
+  ((rc == 0)) || python3 "${app_dir}/scripts/host_alert.py" --env-file "${app_dir}/.env.production" \
+    --compose-file "${app_dir}/docker-compose.prod.yml" backup-failed \
+    "nightly backup stopped at: ${step}. Yesterday's copy is kept. Details: /var/log/vps-backup.log" || true
+  exit "${rc}"
+}
+trap alert_on_failure EXIT
+step="checking free disk"
+
 avail_kb="$(df -Pk "${BACKUP_ROOT}" | awk 'NR==2 {print $4}')"
 if (( avail_kb < MIN_FREE_KB )); then
   msg="SKIPPED: free disk $((avail_kb / 1024)) MB < $((MIN_FREE_KB / 1024)) MB threshold"
@@ -57,13 +69,17 @@ backup_one() {
     "${app}" "${TS_UTC}" "${dest}" "${size_bytes}" "${size_human}" "${tables}" "${sha}" > "${dir}/latest-status.json"
 }
 
+step="reading database names"
 p_user="$(docker exec portfolio-saas-db-1 printenv POSTGRES_USER)"
 p_db="$(docker exec portfolio-saas-db-1 printenv POSTGRES_DB)"
 b_user="$(docker exec bama-postgres printenv POSTGRES_USER)"
 b_db="$(docker exec bama-postgres printenv POSTGRES_DB)"
 
+step="Portfolio database"
 backup_one "portfolio" "portfolio-saas-db-1" "${p_user}" "${p_db}" "/root/.portfolio_backup_passphrase" 40
+step="Bama database"
 backup_one "bama"      "bama-postgres"       "${b_user}" "${b_db}" "/root/.bama_backup_passphrase"      15
+step="writing the status files"
 
 {
   echo "=== VPS Encrypted Backups (1-copy rolling retention) ==="

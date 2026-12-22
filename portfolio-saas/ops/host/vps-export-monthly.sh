@@ -9,9 +9,28 @@ END_TS="$(date -u -d "${MONTH}-01 +1 month" +%Y-%m-01T00:00:00Z)"
 OUT_ROOT="/var/backups/parquet"
 MIN_FREE_KB=$((10 * 1024 * 1024))
 
-if [[ -f /run/vps-throttle.state ]] && grep -q "^THROTTLED" /run/vps-throttle.state; then
-  echo "$(date -u +%FT%TZ) SKIP_EXPORT throttled"
-  exit 0
+# Cron keeps only a log line, so a failure has to say so itself.
+app_dir="${PORTFOLIO_DIR:-/opt/apps/portfolio-repo/portfolio-saas}"
+alert_on_failure() {
+  local rc=$?
+  ((rc == 0)) || python3 "${app_dir}/scripts/host_alert.py" --env-file "${app_dir}/.env.production" \
+    --compose-file "${app_dir}/docker-compose.prod.yml" export-failed \
+    "monthly export for ${MONTH} did not finish. Run it again: /usr/local/sbin/vps-export-monthly.sh ${MONTH}" || true
+  exit "${rc}"
+}
+trap alert_on_failure EXIT
+
+# The guard writes "SOFT n" or "STOPPED n" (never THROTTLED, which this used to
+# look for). Cron starts this once a month and nothing retries it, so wait for a
+# calmer server instead of silently losing the month.
+throttled() { grep -Eqs '^(SOFT|STOPPED)' "${THROTTLE_STATE_FILE:-/run/vps-throttle.state}"; }
+for ((i = 0; i < ${EXPORT_WAIT_MINUTES:-120}; i++)); do
+  throttled || break
+  sleep 60
+done
+if throttled; then
+  echo "$(date -u +%FT%TZ) SKIP_EXPORT ${MONTH} server still under pressure" >&2
+  exit 1
 fi
 
 avail_kb="$(df -Pk / | awk 'NR==2 {print $4}')"

@@ -12,7 +12,13 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-THROTTLE_STATE = "/run/vps-throttle.state"
+THROTTLE_STATE = os.environ.get("THROTTLE_STATE_FILE", "/run/vps-throttle.state")
+# One `<source>.ok` file per source, touched after every save: ops_check.sh warns
+# when one gets old. `<source>.fails` counts the failures since then.
+STATE_DIR = os.environ.get("DATAMOAT_STATE_DIR", "/var/lib/vps-datamoat")
+# After this many failures in a row, try only every RETRY_SECONDS.
+FAILS_BEFORE_SLOWDOWN = 5
+RETRY_SECONDS = 1800
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
 
@@ -21,7 +27,9 @@ def is_throttled() -> bool:
         return False
     try:
         with open(THROTTLE_STATE) as f:
-            return f.read().strip().startswith("THROTTLED")
+            # STOPPED = nearly out of memory or disk. SOFT only means a busy disk:
+            # these few rows are cheap and cannot be collected later, so keep going.
+            return f.read().startswith("STOPPED")
     except OSError:
         return False
 
@@ -52,7 +60,8 @@ def psql_exec(sql: str, stdin_data: str = "") -> None:
         capture_output=True,
     )
     if proc.returncode != 0:
-        raise RuntimeError(f"psql failed: {proc.stderr.strip()}")
+        # First line only: psql repeats the whole payload in the lines after it.
+        raise RuntimeError(f"psql failed: {(proc.stderr.strip().splitlines() or [''])[0]}")
 
 
 def collect_crypto() -> int:
@@ -365,9 +374,67 @@ def collect_tsetmc() -> int:
     psql_exec(sql)
     return len(rows)
 
+
+COLLECTORS = {
+    "crypto": collect_crypto,
+    "tgju": collect_tgju,
+    "sheypoor_cars": lambda: collect_sheypoor("cars"),
+    "sheypoor_realestate": lambda: collect_sheypoor("realestate"),
+    "tsetmc": collect_tsetmc,
+}
+
+
+def state_file(source: str, kind: str) -> str:
+    return os.path.join(STATE_DIR, f"{source}.{kind}")
+
+
+def failures(source: str):
+    """(failures in a row, seconds since the last one)."""
+    path = state_file(source, "fails")
+    try:
+        with open(path) as f:
+            return int(f.read()), time.time() - os.path.getmtime(path)
+    except (OSError, ValueError):
+        return 0, 0.0
+
+
+def touch(path: str) -> None:
+    with open(path, "a"):
+        os.utime(path)
+
+
+def run_source(source: str):
+    """Rows saved, or None when it failed or is waiting for its next retry.
+
+    A failure is one log line, not a 40-line traceback every minute: that is what
+    grew the log to 90,000 lines while tsetmc.com was unreachable.
+    """
+    failed, age = failures(source)
+    # 30 s of slack, so a cron tick a moment early does not cost a whole extra tick.
+    if failed >= FAILS_BEFORE_SLOWDOWN and age < RETRY_SECONDS - 30:
+        return None
+    try:
+        rows = COLLECTORS[source]()
+    except Exception as e:
+        failed += 1
+        with open(state_file(source, "fails"), "w") as f:
+            f.write(str(failed))
+        # Start the clock for a source that has never worked, or it never warns.
+        if not os.path.exists(state_file(source, "ok")):
+            touch(state_file(source, "ok"))
+        reason = " ".join(str(e).split())[:200]
+        print(f"{datetime.now(timezone.utc).isoformat()} FAIL source={source} in_a_row={failed} {type(e).__name__}: {reason}")
+        return None
+    if rows:
+        touch(state_file(source, "ok"))
+    if failed:
+        os.remove(state_file(source, "fails"))
+    return rows
+
+
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--source", choices=["crypto", "tgju", "sheypoor_cars", "sheypoor_realestate", "tsetmc", "all"], required=True)
+    p.add_argument("--source", choices=[*COLLECTORS, "all"], required=True)
     args = p.parse_args()
 
     if is_throttled():
@@ -375,19 +442,11 @@ def main():
         return
 
     targets = ["crypto", "tgju", "sheypoor_cars", "sheypoor_realestate"] if args.source == "all" else [args.source]
-    summary = {}
-    for t in targets:
-        if t == "crypto":
-            summary[t] = collect_crypto()
-        elif t == "tgju":
-            summary[t] = collect_tgju()
-        elif t == "sheypoor_cars":
-            summary[t] = collect_sheypoor("cars")
-        elif t == "sheypoor_realestate":
-            summary[t] = collect_sheypoor("realestate")
-        elif t == "tsetmc":
-            summary[t] = collect_tsetmc()
-    print(f"{datetime.now(timezone.utc).isoformat()} OK {json.dumps(summary)}")
+    os.makedirs(STATE_DIR, exist_ok=True)
+    summary = {t: run_source(t) for t in targets}
+    saved = {t: n for t, n in summary.items() if n is not None}
+    if saved:
+        print(f"{datetime.now(timezone.utc).isoformat()} OK {json.dumps(saved)}")
 
 
 if __name__ == "__main__":

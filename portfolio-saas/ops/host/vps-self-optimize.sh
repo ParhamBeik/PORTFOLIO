@@ -33,7 +33,11 @@ docker exec portfolio-saas-db-1 psql -U "${p_user}" -d "${p_db}" -q -c "REINDEX 
 docker exec portfolio-saas-db-1 psql -U "${p_user}" -d "${p_db}" -q -c "VACUUM (PARALLEL 0, ANALYZE) public.marketdata_workflowrun;" || true
 
 # 3. Prune unused Docker objects
-docker container prune -f >/dev/null 2>&1 || true
+# In an emergency the guard stops the background workers and starts them again
+# later. Pruning then would delete them, and the guard could not bring them back.
+if ! grep -qs '^STOPPED' "${THROTTLE_STATE_FILE:-/run/vps-throttle.state}"; then
+  docker container prune -f >/dev/null 2>&1 || true
+fi
 docker image prune -a --filter "until=72h" -f >/dev/null 2>&1 || true
 docker builder prune -a --filter "until=168h" -f >/dev/null 2>&1 || true
 
