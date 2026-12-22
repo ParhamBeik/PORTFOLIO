@@ -2,13 +2,15 @@
 
 The price screen draws these closes; a correction prices past days with them.
 """
-from datetime import timedelta
+from bisect import bisect_right
+from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Avg, Q
 from django.db.models.functions import TruncDate
 
 from marketdata import jalali
+from marketdata.calendars import market_for_asset, session_calendar, sessions_between
 from marketdata.currency import holding_value_to_toman, requires_declared_unit, to_toman
 from marketdata.jalali import from_gregorian, tehran_day, tehran_midnight
 from marketdata.models import (
@@ -214,6 +216,81 @@ def price_history(asset, since):
 
 #: How far before the first recorded day to look for a price to carry into it.
 CARRY_LOOKBACK_DAYS = 30
+#: Sessions a daily close may be carried before the recorded ticks are asked.
+CARRY_SESSIONS = 5
+
+
+def _arrived_at(entry):
+    """When the entry was moved into the portfolio it is in, or None if it never was.
+
+    Each revision holds the fields of one earlier state, `updated_at` included,
+    so the first state after the last change of account carries the move's time.
+    """
+    states = [
+        (row["account_id"], datetime.fromisoformat(row["updated_at"]))
+        for row in entry.revisions
+    ] + [(entry.account_id, entry.updated_at)]
+    moved = None
+    for (before, _), (after, since) in zip(states, states[1:]):
+        if before != after:
+            moved = since
+    return moved
+
+
+def _prices_on(asset, days):
+    """`[price]`, one per day: the price the recorded total of that day used.
+
+    The daily close, unless it is more than five sessions old. The total was
+    counted from live ticks, so when the archive stopped the ticks are the
+    better witness. Before the first known price, that first price stands in.
+    """
+    from .valuation import get_latest_prices
+
+    since = tehran_midnight(days[0] - timedelta(days=CARRY_LOOKBACK_DAYS))
+    closes = [(p["date"], p["price"]) for p in price_history(asset, since)[0]]
+    market = market_for_asset(asset)
+    calendar = session_calendar(
+        market, start=from_gregorian(since), end=from_gregorian(days[-1])
+    )
+    ticks = None
+
+    def last(points, day):
+        index = bisect_right(points, day.isoformat(), key=lambda point: point[0])
+        return points[index - 1] if index else None
+
+    out = []
+    for day in days:
+        found = last(closes, day)
+        age = found and sessions_between(
+            from_gregorian(datetime.fromisoformat(found[0]).date()),
+            from_gregorian(day),
+            market=market,
+            calendar=calendar,
+        )
+        if found is None or age > CARRY_SESSIONS:
+            if ticks is None:
+                ticks = [
+                    (p["date"], p["price"]) for p in _live_price_history(asset, since)
+                ]
+                # A hand-priced asset may have been marked once, long before.
+                earlier = Price.objects.filter(asset=asset, fetched_at__lt=since)
+                newest = earlier.order_by("-fetched_at").values_list(
+                    "fetched_at", flat=True
+                ).first()
+                if newest:
+                    ticks = [
+                        (p["date"], p["price"])
+                        for p in _live_price_history(asset, tehran_midnight(tehran_day(newest)))
+                    ]
+            found = max(filter(None, (found, last(ticks, day))), default=None)
+        if found is None:
+            known = closes[:1] + ticks[:1]
+            latest = get_latest_prices().get(asset.key)
+            if not known and not latest:
+                return None
+            found = min(known) if known else (None, latest)
+        out.append(Decimal(str(found[1])))
+    return out
 
 
 def correction_history(entry, *, was, now) -> dict[str, str]:
@@ -225,11 +302,12 @@ def correction_history(entry, *, was, now) -> dict[str, str]:
     The photographs stay as they are; the difference is kept with the revision
     and added when the chart is read (`correction_shifts`).
 
+    An entry moved here from another portfolio corrects only the days since the
+    move: the earlier totals here never held it.
+
     Empty when one of the assets has no price at all: half a correction would
     draw a bigger false step than none.
     """
-    from .valuation import get_latest_prices
-
     today = tehran_day()
     days = Snapshot.objects.filter(
         user_id=entry.account.user_id, account_id=entry.account_id, day__lt=today,
@@ -238,26 +316,19 @@ def correction_history(entry, *, was, now) -> dict[str, str]:
         # A typed opening is only in the totals sealed since it was typed. A
         # system one was made from a holding those totals already counted.
         days = days.filter(day__gte=tehran_day(entry.created_at))
+    moved = _arrived_at(entry)
+    if moved is not None:
+        days = days.filter(day__gte=tehran_day(moved))
     days = list(days.order_by("day").values_list("day", flat=True))
     if not days:
         return {}
-    since = tehran_midnight(days[0] - timedelta(days=CARRY_LOOKBACK_DAYS))
     shift = dict.fromkeys(days, Decimal("0"))
     for (asset, quantity), sign in ((was, -1), (now, 1)):
-        closes = [(p["date"], p["price"]) for p in price_history(asset, since)[0]]
-        if not closes:
-            latest = get_latest_prices().get(asset.key)
-            if not latest:
-                return {}
-            closes = [(days[0].isoformat(), latest)]
-        price, index = closes[0][1], 0
-        for day in days:
-            while index < len(closes) and closes[index][0] <= day.isoformat():
-                price = closes[index][1]
-                index += 1
-            shift[day] += sign * holding_value_to_toman(
-                asset, quantity * Decimal(str(price))
-            )
+        prices = _prices_on(asset, days)
+        if prices is None:
+            return {}
+        for day, price in zip(days, prices):
+            shift[day] += sign * holding_value_to_toman(asset, quantity * price)
     return {
         day.isoformat(): str(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         for day, value in shift.items()

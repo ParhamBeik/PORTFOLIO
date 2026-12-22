@@ -3742,3 +3742,77 @@ def test_a_correction_leaves_days_recorded_before_the_entry_alone(
     assert response.status_code == 200, response.data
     chart = _chart(client, ledger_account)[0]
     assert [chart[day.isoformat()] for day, _ in days] == [5_000_000] * 3
+
+
+def test_a_moved_opening_corrects_only_the_days_since_the_move(
+    ledger_account, asset_catalog, write_prices
+):
+    """The days before the move never held it here, so they must not change."""
+    client = _client(ledger_account.user)
+    other = Account.objects.create(user=ledger_account.user, name="Other")
+    days = _coin_days({"quarter_coin": 60_000_000})
+    write_prices({"quarter_coin": 60_000_000})
+    entry = create_ledger_entry(
+        account=ledger_account, asset=asset_catalog["quarter_coin"],
+        kind="opening_position", quantity=4, source="system",
+        occurred_at=timezone.now() - dt.timedelta(days=60),
+    )
+    url = "/api/accounts/{}/ledger/{}/".format
+    moved = client.patch(
+        url(ledger_account.pk, entry.pk), {"target_account_id": other.pk}, format="json",
+    )
+    assert moved.status_code == 200, moved.data
+    from marketdata.jalali import tehran_midnight
+
+    # The move happened on the second of the three recorded days.
+    LedgerEntry.objects.filter(pk=entry.pk).update(
+        updated_at=tehran_midnight(days[1][0]) + dt.timedelta(hours=9)
+    )
+    for day, _ in days:
+        _record_day(ledger_account.user, other, day, 500_000_000)
+    fixed = client.patch(url(other.pk, entry.pk), {"quantity": "2"}, format="json")
+    assert fixed.status_code == 200, fixed.data
+    chart = _chart(client, other)[0]
+    assert [chart[day.isoformat()] - 500_000_000 for day, _ in days] == [
+        0, -2 * days[1][1]["quarter_coin"], -2 * days[2][1]["quarter_coin"],
+    ]
+
+
+def test_a_correction_does_not_carry_a_close_past_five_sessions(
+    ledger_account, asset_catalog, write_prices
+):
+    """The archive stopped, the live price went on: the totals used the live one."""
+    from marketdata.jalali import from_gregorian, tehran_day, tehran_midnight
+
+    client = _client(ledger_account.user)
+    coin = asset_catalog["quarter_coin"]
+    Asset.objects.filter(pk=coin.pk).update(brs_symbol="T_quarter")
+    today = tehran_day()
+    # Another symbol keeps printing, so the sessions pass while this one is silent.
+    for back in range(1, 13):
+        GoldCurrencyHistory.objects.create(
+            symbol="T_other", date=from_gregorian(today - dt.timedelta(days=back)),
+            close_price=Decimal("1"), unit="تومان",
+        )
+    GoldCurrencyHistory.objects.create(
+        symbol="T_quarter", date=from_gregorian(today - dt.timedelta(days=12)),
+        close_price=Decimal("50000000"), unit="تومان",
+    )
+    write_prices({"quarter_coin": 60_000_000})
+    Price.objects.filter(asset=coin).update(
+        fetched_at=tehran_midnight(today - dt.timedelta(days=2)) + dt.timedelta(hours=12)
+    )
+    entry = create_ledger_entry(
+        account=ledger_account, asset=coin, kind="opening_position", quantity=1,
+        source="system", occurred_at=timezone.now() - dt.timedelta(days=60),
+    )
+    near, far = today - dt.timedelta(days=9), today - dt.timedelta(days=1)
+    for day in (near, far):
+        _record_day(ledger_account.user, ledger_account, day, 500_000_000)
+    response = client.patch(
+        f"/api/accounts/{ledger_account.pk}/ledger/{entry.pk}/", {"quantity": "3"}, format="json",
+    )
+    assert response.status_code == 200, response.data
+    chart = _chart(client, ledger_account)[0]
+    assert chart[near.isoformat()] == 600_000_000
+    assert chart[far.isoformat()] == 620_000_000

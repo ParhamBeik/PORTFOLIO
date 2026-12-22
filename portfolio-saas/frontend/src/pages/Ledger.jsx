@@ -345,6 +345,8 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
   const assetOptions = savedAsset
     ? catalog.data.filter((a) => !a.is_house && a.asset_class === savedAsset.asset_class && a.quote_unit === savedAsset.quote_unit)
     : [];
+  // The server corrects recorded days only for an opening that stays where it is.
+  const fixesHistory = row.kind === "opening_position" && kind === row.kind && Number(targetAccount) === row.account_id;
   const chosenAsset = assetOptions.find((a) => a.key === assetKey);
   // A property is described by two numbers and this dialog only ever offered
   // one, so its size was the one thing about it nobody could correct.
@@ -435,7 +437,9 @@ function EditEntryDialog({ row, accounts, onClose, onSaved }) {
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </Select></Field>
           {canChangeAsset && assetOptions.length > 1 && (
-            <Field label="Asset" hint={assetKey !== row.asset_key ? "Past days are corrected too, so this does not show as a profit or a loss." : undefined}>
+            <Field label="Asset" hint={assetKey === row.asset_key ? undefined
+              : fixesHistory ? "Past days are corrected too, so this does not show as a profit or a loss."
+              : "Past days on the chart are not corrected for this kind of change."}>
               <Select label="Asset" value={assetKey} onChange={(e) => setAssetKey(e.target.value)} data-testid="ledger-edit-asset" className="w-full">
                 {assetOptions.map((a) => <option key={a.key} value={a.key}>{assetLabel(a)}</option>)}
               </Select>

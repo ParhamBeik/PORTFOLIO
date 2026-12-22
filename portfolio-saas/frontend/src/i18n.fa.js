@@ -645,6 +645,7 @@ export default {
   "This portfolio does not track cash, so the money is not added to it.": "این پرتفوی موجودی نقد را دنبال نمی‌کند، پس این مبلغ به آن اضافه نمی‌شود.",
   "What you paid for this is not recorded, so no profit or loss is shown for this sale.": "قیمت خرید این دارایی ثبت نشده است، پس برای این فروش سود یا زیانی نشان داده نمی‌شود.",
   "Past days are corrected too, so this does not show as a profit or a loss.": "روزهای گذشته هم اصلاح می‌شوند، پس این تغییر سود یا زیان نشان داده نمی‌شود.",
+  "Past days on the chart are not corrected for this kind of change.": "روزهای گذشتهٔ نمودار با این نوع تغییر اصلاح نمی‌شوند.",
   "The asset of this entry cannot be changed.": "دارایی این ردیف را نمی‌توان تغییر داد.",
   "Choose an asset that is priced in the same unit.": "دارایی‌ای را انتخاب کنید که واحد قیمت آن یکسان باشد.",
   "That asset has no price yet. Set its price first.": "این دارایی هنوز قیمتی ندارد. ابتدا قیمت آن را وارد کنید.",

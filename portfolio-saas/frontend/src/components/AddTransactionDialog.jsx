@@ -825,7 +825,11 @@ export default function AddTransactionDialog({
                 <Field label="When?">
                   <JalaliDateField
                     value={form.when}
-                    onChange={(iso) => setForm((f) => ({ ...f, when: iso }))}
+                    onChange={(iso) => {
+                      // An emptied price means "that day's market price" again.
+                      if (selling && !form.price) setOwnPrice(false);
+                      setForm((f) => ({ ...f, when: iso }));
+                    }}
                     todayLabel="Recorded as of today"
                     testId="add-transaction-when"
                   />
