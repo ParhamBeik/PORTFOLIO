@@ -55,21 +55,39 @@ if [[ -n "${IMAGE_TAG:-}" ]]; then
   BACKEND_IMAGE="ghcr.io/parhambeik/portfolio-backend:${IMAGE_TAG}"
   FRONTEND_IMAGE="ghcr.io/parhambeik/portfolio-frontend:${IMAGE_TAG}"
 fi
+# Layers come from GitHub's blob CDN, and one read from this host can stall
+# (a single "timeout awaiting response headers" failed a whole deploy on
+# 2026-09-29). Nothing is stopped yet, so retrying is safe.
+pull_with_retry() {
+  local image="$1" attempt
+  for attempt in 1 2 3 4; do
+    docker pull "${image}" && return 0
+    echo "Image pull attempt ${attempt} failed; retrying." >&2
+    sleep $(( attempt * 15 ))
+  done
+  echo "Could not pull ${image}; nothing was stopped." >&2
+  return 1
+}
+
+# MinIO's publisher withdrew its images: Docker Hub and quay.io both refused this
+# one on 2026-12-22. GHCR holds the bytes production already ran, pinned by
+# digest. A server that has the image skips this; a new or pruned one gets it
+# back under the name the compose files use, so MinIO is never recreated for it.
+# On a new server, `docker login ghcr.io` first (the package is private), or load
+# the USB copy: see "MinIO image" in README.md.
+minio_image="minio/minio:RELEASE.2024-10-13T13-34-11Z"
+minio_copy="ghcr.io/parhambeik/portfolio-minio@sha256:477acdac119305949d9a6f5f3fbe2d8029e18c5e39de11034d3ffec03cc69e48"
+if ! docker image inspect "${minio_image}" >/dev/null 2>&1; then
+  pull_with_retry "${minio_copy}" || exit 1
+  docker tag "${minio_copy}" "${minio_image}"
+fi
+
 if [[ -n "${BACKEND_IMAGE:-}" ]]; then
-  # Layers come from GitHub's blob CDN, and one read from this host can stall
-  # (a single "timeout awaiting response headers" failed a whole deploy on
-  # 2026-09-29). Nothing is stopped yet, so retrying is safe.
   for image in "${BACKEND_IMAGE}" ${FRONTEND_IMAGE:+"${FRONTEND_IMAGE}"}; do
     # app-release may already have loaded this exact image from the deploy run's
     # artifact (digest-checked against ghcr.io); then there is nothing to pull.
     docker image inspect "${image}" >/dev/null 2>&1 && continue
-    pulled=0
-    for attempt in 1 2 3 4; do
-      if docker pull "${image}"; then pulled=1; break; fi
-      echo "Image pull attempt ${attempt} failed; retrying." >&2
-      sleep $(( attempt * 15 ))
-    done
-    (( pulled )) || { echo "Could not pull ${image}; nothing was stopped." >&2; exit 1; }
+    pull_with_retry "${image}" || exit 1
   done
   docker tag "${BACKEND_IMAGE}" portfolio-saas-backend:latest
   if [[ -n "${FRONTEND_IMAGE:-}" ]]; then
