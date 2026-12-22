@@ -240,15 +240,17 @@ app.conf.beat_schedule = {
         "task": "marketdata.tasks.warm_hot_caches",
         "schedule": 300.0,
     },
-    "backtest-universe-sweep-every-2-minutes": {
+    # Research passes: ticks are cheap, and `_research_day` lets each job run once
+    # per new market day, between 03:00 and 09:00 Tehran.
+    "backtest-universe-sweep": {
         "task": "marketdata.tasks.backtest_universe_sweep",
         "schedule": 60.0,
     },
-    "factor-scoring-sweep-every-5-minutes": {
+    "factor-scoring-sweep": {
         "task": "marketdata.tasks.factor_scoring_sweep",
-        "schedule": 180.0,
+        "schedule": 600.0,
     },
-    "portfolio-frontier-correlation-sweep-10m": {
+    "portfolio-frontier-correlation-sweep": {
         "task": "marketdata.tasks.portfolio_frontier_correlation_sweep",
         "schedule": 600.0,
     },

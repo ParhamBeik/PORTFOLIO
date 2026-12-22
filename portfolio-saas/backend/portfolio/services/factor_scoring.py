@@ -14,6 +14,9 @@ from portfolio.services.backtester import TEST_BARS, TRAIN_BARS, TRADING_DAYS_YE
 FACTOR_CACHE_KEY = "quant:factor_scores:latest"
 CORR_REGIME_CACHE_KEY = "quant:corr_regime:latest"
 
+#: Computed once per market day; long enough to outlive the longest holiday.
+RESULT_TTL = 14 * 86400
+
 
 def compute_symbol_factors(returns: pd.Series, market_returns: pd.Series | None = None) -> dict | None:
     """Compute momentum, volatility, Sharpe, RSI, and market beta/correlation for one symbol."""
@@ -125,9 +128,9 @@ def run_factor_scoring_sweep(window_days: int = 365) -> dict:
         "universe_size": len(rows),
         "rows": rows,
     }
-    cache.set(f"quant:factor_scores:{int(window_days)}d", payload, timeout=3600)
+    cache.set(f"quant:factor_scores:{int(window_days)}d", payload, timeout=RESULT_TTL)
     if int(window_days) == 365:
-        cache.set(FACTOR_CACHE_KEY, payload, timeout=3600)
+        cache.set(FACTOR_CACHE_KEY, payload, timeout=RESULT_TTL)
     return {
         "window_days": int(window_days),
         "scored": len(rows),
@@ -177,5 +180,5 @@ def run_correlation_regime_sweep(top_n: int = 80, window_days: int = 365) -> dic
         "avg_pairwise_corr": round(avg_corr, 4),
         "absorption_ratio_pc1": round(max_eig_share, 4),
     }
-    cache.set(CORR_REGIME_CACHE_KEY, summary, timeout=3600)
+    cache.set(CORR_REGIME_CACHE_KEY, summary, timeout=RESULT_TTL)
     return summary

@@ -181,3 +181,65 @@ def test_prune_superseded_codal_and_runs_keeps_current_version(settings):
     assert list(CodalExtraction.objects.values_list("parser_version", flat=True)) == ["7"]
     assert CodalCandidateFact.objects.count() == 0
     assert WorkflowRun.objects.filter(pk=fresh_run.pk).exists()
+
+
+@pytest.mark.django_db
+def test_research_runs_once_per_market_day(monkeypatch):
+    """The same closes give the same answers, so a second pass is pure waste."""
+    from datetime import datetime
+    from decimal import Decimal
+    from zoneinfo import ZoneInfo
+
+    from django.core.cache import cache
+
+    from marketdata import tasks
+    from marketdata.models import MarketCandle
+
+    cache.clear()
+    clock = {"hour": 4}
+    monkeypatch.setattr(
+        tasks.timezone, "now",
+        lambda: datetime(2026, 12, 23, clock["hour"], 30, tzinfo=ZoneInfo("Asia/Tehran")),
+    )
+
+    def close(date):
+        MarketCandle.objects.create(
+            symbol="فولاد", timeframe=MarketCandle.ADJUSTED, date_time=date,
+            open_price=Decimal(1), high_price=Decimal(1), low_price=Decimal(1), close_price=Decimal(1),
+        )
+
+    close("1405-10-01")
+    runs = []
+    with patch("portfolio.services.factor_scoring.run_factor_scoring_sweep",
+               side_effect=lambda window_days: runs.append(window_days)):
+        clock["hour"] = 14
+        assert tasks.factor_scoring_sweep() == {"reason": "up_to_date"}  # market hours
+        clock["hour"] = 4
+        tasks.factor_scoring_sweep()
+        assert tasks.factor_scoring_sweep() == {"reason": "up_to_date"}
+        assert runs == [365, 730, 1095]
+        close("1405-10-02")
+        tasks.factor_scoring_sweep()
+        assert len(runs) == 6
+
+
+@pytest.mark.django_db
+def test_a_backtest_pass_sends_every_chunk_once(monkeypatch):
+    from django.core.cache import cache
+
+    from marketdata import tasks
+    from portfolio.services import returns
+
+    cache.clear()
+    monkeypatch.setattr(
+        tasks, "_research_day",
+        lambda job: None if cache.get(f"research_pass:{job}") == "1405-10-01" else "1405-10-01",
+    )
+    monkeypatch.setattr(tasks, "_queue_slots", lambda *a: (18, 0))
+    symbols = [f"S{i:04d}" for i in range(170)]
+    monkeypatch.setattr(returns, "daily_returns_matrix", lambda **kw: (pd.DataFrame(columns=symbols, index=[0]), {}))
+    sent = []
+    monkeypatch.setattr(tasks.run_backtest_chunk, "delay", lambda chunk, window: sent.append((chunk[0], window)))
+    results = [tasks.backtest_universe_sweep() for _ in range(3)]
+    assert [r["dispatched"] for r in results] == [10, 5, 0]
+    assert len(sent) == len(set(sent)) == 15  # 5 chunks in each of 3 windows
