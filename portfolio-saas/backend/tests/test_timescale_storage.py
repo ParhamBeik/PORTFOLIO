@@ -128,3 +128,22 @@ def test_ops_reads_the_newest_tick_day_from_chunk_metadata(timescale):
         "marketdata_marketsnapshot",
     }
     assert admin_telemetry._latest_tick_day() == "1405-05-26"
+
+
+@pytest.mark.django_db
+def test_workflow_ledger_keeps_only_the_indexes_it_reads():
+    """Every index is rewritten by every task; an unused one is pure write cost."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT indexname FROM pg_indexes WHERE tablename = 'marketdata_workflowrun'"
+        )
+        names = {row[0] for row in cursor.fetchall()}
+    assert names == {
+        "marketdata_workflowrun_pkey",
+        "marketdata_workflowrun_created_at_4efd660a",
+        "marketdata__workflo_df3739_idx",
+        "marketdata_workflowrun_outcome_0329fa0d",
+        "marketdata_workflowrun_outcome_0329fa0d_like",
+        "marketdata_workflowrun_symbol_5f555987",
+        "marketdata_workflowrun_symbol_5f555987_like",
+    }

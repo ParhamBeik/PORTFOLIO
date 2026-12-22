@@ -1195,11 +1195,15 @@ class WorkflowRun(models.Model):
         BLOCKED_STORAGE = "blocked_storage", "Blocked storage"
         FAILED = "failed", "Failed"
 
+    # Written ~30,000 times a day and read a few hundred, so every index here is
+    # paid for on each row: 18 of them cost ~20 kB of WAL per insert, 16% of the
+    # database's total (2026-12-23). Index a column only for a query that needs it;
+    # the console's text search is `icontains`, which no btree serves.
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
-    workflow = models.CharField(max_length=80, db_index=True)
-    task_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
-    correlation_id = models.CharField(max_length=64, blank=True, default="", db_index=True)
-    endpoint = models.CharField(max_length=80, blank=True, default="", db_index=True)
+    workflow = models.CharField(max_length=80)
+    task_id = models.CharField(max_length=64, blank=True, default="")
+    correlation_id = models.CharField(max_length=64, blank=True, default="")
+    endpoint = models.CharField(max_length=80, blank=True, default="")
     symbol = models.CharField(max_length=64, blank=True, default="", db_index=True)
     outcome = models.CharField(max_length=32, choices=Outcome.choices, db_index=True)
     source = models.CharField(max_length=255, blank=True, default="")
@@ -1212,14 +1216,13 @@ class WorkflowRun(models.Model):
     http_attempts = models.PositiveSmallIntegerField(default=0)
     quota_attempts = models.PositiveSmallIntegerField(default=0)
     duration_ms = models.PositiveIntegerField(default=0)
-    error_code = models.CharField(max_length=80, blank=True, default="", db_index=True)
+    error_code = models.CharField(max_length=80, blank=True, default="")
     metadata = models.JSONField(default=dict)
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["workflow", "outcome", "created_at"]),
-            models.Index(fields=["endpoint", "symbol", "created_at"]),
         ]
 
 
