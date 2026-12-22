@@ -216,6 +216,7 @@ services.
 | GET | `/api/analytics/` | JWT | risk diagnostics + correlation |
 | GET | `/api/optimization/my-optimal/` · `/frontier/` · `/best-overall/` | JWT | optimizer surfaces |
 | GET/POST | `/api/admin/*` | staff | Ops console (overview, workflows, archive states, asset evidence) |
+| POST | `/api/perf/usage/` | – | one anonymous visit, example or week-two event; daily totals only |
 | GET | `/api/health/` · `/api/health/ready/` · `/api/health/prices/` | – | liveness / readiness / feed staleness |
 
 ## Production

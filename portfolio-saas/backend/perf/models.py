@@ -46,3 +46,24 @@ class RequestPerfRollup(models.Model):
         ]
         indexes = [models.Index(fields=["source", "bucket"])]
         ordering = ["-bucket"]
+
+
+class DailyUsage(models.Model):
+    """One total per Tehran day and event: at most four small rows a day.
+
+    Holds no user, address, browser or time of day, and must not start to: the
+    privacy page promises it. See `perf/usage.py`.
+    """
+
+    class Event(models.TextChoices):
+        VISIT = "visit", "A browser's first visit, signed out"
+        DEMO = "demo", "Opened the example portfolio"
+        SIGNUP = "signup", "Confirmed a new account"
+        RETURNED = "returned", "Came back in week two (on the day of the first visit)"
+
+    day = models.DateField()
+    event = models.CharField(max_length=16, choices=Event.choices)
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["day", "event"], name="uniq_daily_usage")]
