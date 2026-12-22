@@ -17,6 +17,7 @@ an ingest hole, too strict flags every weekend as broken.
 """
 
 from bisect import bisect_right
+from statistics import median
 
 from django.db.models import Count, Q, Sum
 from django.core.cache import cache
@@ -34,6 +35,8 @@ from django.db.models.functions import TruncDate
 # Fewest distinct gold/FX symbols on a day before that feed's own publishing
 # pattern is trusted as a market calendar (see gold_currency_quoting_days).
 MIN_FEED_BREADTH_FOR_CALENDAR = 5
+# Published days on each side that a day's breadth is compared with.
+_BREADTH_NEIGHBOURS = 15
 
 # A TSE day is a closure when fewer than 1 in this many of its padded rows
 # traded (see market_closure_days). Ordinary sessions run near 1 in 2; the
@@ -146,9 +149,15 @@ def gold_currency_quoting_days(*, start=None, end=None) -> set[str]:
     minority-quoting day is a market holiday for most of the feed, not missing
     data, so it is excluded from the expected set. Mirrors the fifth-of-peak
     floor `actual_trading_days` already uses for the TSE calendar.
+
+    Each day is judged against the days around it, not the busiest day of the
+    whole window. The feed went from ~76 symbols to ~37 on 1405-06-11, so half
+    of the window's peak was 38 and every day after it read as a holiday: USD
+    and 18K gold failed `low_coverage` on 68 sessions while holding 156 rows. A
+    median over +/-15 days also outlasts the longest holiday on file (5 days).
     """
 
-    cache_key = f"marketdata:fx-quoting-days:{start}:{end}"
+    cache_key = f"marketdata:fx-quoting-days:v2:{start}:{end}"
     cached = cache.get(cache_key)
     if cached is not None:
         return set(cached)
@@ -158,7 +167,9 @@ def gold_currency_quoting_days(*, start=None, end=None) -> set[str]:
         queryset = queryset.filter(date__gte=start)
     if end is not None:
         queryset = queryset.filter(date__lte=end)
-    counts = list(queryset.values("date").annotate(n=Count("symbol", distinct=True)))
+    counts = list(
+        queryset.values("date").annotate(n=Count("symbol", distinct=True)).order_by("date")
+    )
     if not counts:
         return set()
     # Inferring a market calendar from the feed is circular unless the feed is
@@ -168,8 +179,13 @@ def gold_currency_quoting_days(*, start=None, end=None) -> set[str]:
     # every-calendar-day expectation. Production carries ~38 symbols.
     if max(row["n"] for row in counts) < MIN_FEED_BREADTH_FOR_CALENDAR:
         return set()
-    floor = max(1, max(row["n"] for row in counts) // 2)
-    result = {row["date"] for row in counts if row["n"] >= floor}
+    breadth = [row["n"] for row in counts]
+    result = {
+        row["date"] for i, row in enumerate(counts)
+        if row["n"] >= median(
+            breadth[max(0, i - _BREADTH_NEIGHBOURS):i + _BREADTH_NEIGHBOURS + 1]
+        ) / 2
+    }
     cache.set(cache_key, sorted(result), timeout=60 * 60)
     return result
 

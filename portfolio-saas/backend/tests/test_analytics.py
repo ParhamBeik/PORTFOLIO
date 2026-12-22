@@ -895,6 +895,33 @@ def test_a_halted_symbol_is_not_scored_as_a_data_gap():
 
 
 @pytest.mark.django_db
+def test_a_symbol_with_nothing_to_judge_is_named_as_such():
+    """A block line or a fully halted stock fails, but not as damaged data."""
+    for symbol in ("MAIN", "MAIN2", "LONE2", "SLEEPING"):
+        _instrument(symbol)
+    start, end = dt.date(2026, 7, 15), dt.date(2026, 7, 29)
+    days = [start + dt.timedelta(days=n) for n in range(15)]
+    _seed_market("MAIN", days)
+    _seed_market("MAIN2", days[:1])
+    _seed_market("LONE2", days[:1])
+    for day in days:
+        jday = jdatetime.date.fromgregorian(date=day)
+        stamp = f"{jday.year:04d}-{jday.month:02d}-{jday.day:02d}"
+        DailyStockHistory.objects.create(symbol="SLEEPING", date=stamp, pc=100, tvol=0, tno=0)
+        DailyStockHistory.objects.create(symbol="MAIN", date=stamp, pc=100, tvol=900, tno=9)
+
+    def verdict(symbol):
+        result = compute_symbol_integrity(symbol, start=start, end=end)
+        return result["passes_gate"], result["reason"]
+
+    assert verdict("MAIN") == (True, "")
+    assert verdict("MAIN2") == (False, "secondary_line")
+    assert verdict("SLEEPING") == (False, "not_traded")
+    # A trailing digit alone is not a block line: it needs a main line beside it.
+    assert "low_coverage" in verdict("LONE2")[1]
+
+
+@pytest.mark.django_db
 def test_a_genuine_interior_hole_still_fails_the_gate():
     """The guard on all of the above: forgiveness must not become blindness."""
     _instrument("BROKEN")

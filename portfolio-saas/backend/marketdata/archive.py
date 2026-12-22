@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, IntegerField, Q, Sum, Value
+from django.db.models import Case, F, IntegerField, Q, Sum, Value, When
 from django.db.models.functions import Least
 from django.utils import timezone
 
@@ -1498,9 +1498,20 @@ def claim_archive_batch(limit=None):
             states.extend(picked)
 
         def starved(qs, n, extra=8):
-            """Least-covered first, then most-owed, then longest-since-success."""
+            """Main lines first, then least-covered, most-owed, longest-since-success.
+
+            Block/odd-lot lines (`نور4` beside `نور`) go last: nothing reads
+            them and most never fill, so their empty series outranked every
+            real refresh. On 2026-12-22 they took 5,033 of 7,706 daily fetches.
+            """
             return list(
-                _starvation_rank_qs(qs.exclude(pk__in=deferred_pks)).order_by(
+                _starvation_rank_qs(qs.exclude(pk__in=deferred_pks)).annotate(
+                    _secondary=Case(
+                        When(symbol__regex=r"[2-4]$", then=Value(1)),
+                        default=Value(0), output_field=IntegerField(),
+                    )
+                ).order_by(
+                    "_secondary",
                     "_coverage_rank",
                     "-_deficit",
                     F("last_success_at").asc(nulls_first=True),
