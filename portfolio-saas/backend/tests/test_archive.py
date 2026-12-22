@@ -2819,3 +2819,21 @@ def test_brsapi_disabled_stops_claiming_brsapi_only_endpoints_but_keeps_direct_a
     claimed = set(claim_archive_batch(limit=50))
     assert etf_state.pk not in claimed
     assert gold_state.pk in claimed
+
+
+@pytest.mark.django_db
+def test_block_lines_are_refreshed_after_main_lines():
+    """An empty block line outranked every real refresh and took most of the day."""
+    long_ago = timezone.now() - timedelta(days=2)
+    adjusted = ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED
+    block = ArchiveFetchState.objects.create(
+        endpoint=adjusted, symbol="نور4", stored_rows=0,
+        last_attempt_at=long_ago, last_success_at=long_ago,
+    )
+    main = ArchiveFetchState.objects.create(
+        endpoint=adjusted, symbol="نور", stored_rows=900, verified_complete=True,
+        last_attempt_at=long_ago, last_success_at=long_ago,
+    )
+
+    assert claim_archive_batch(limit=1) == [main.pk]
+    assert claim_archive_batch(limit=1) == [block.pk]

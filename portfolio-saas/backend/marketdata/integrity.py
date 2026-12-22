@@ -1,6 +1,7 @@
 """Windowed integrity assessments for market-history series."""
 
 import datetime as dt
+import re
 from typing import Any
 
 import jdatetime
@@ -43,6 +44,22 @@ BACKFILL_COVERAGE_FLOOR = 0.5
 # years. `marketdata.calendars.market_closure_days()` is the actual discriminator
 # (market-wide zero volume AND zero trades).
 MAX_OUTAGE_CALENDAR_DAYS = 21
+# Verdicts that say "there is nothing here to judge", not "our data is damaged".
+# The symbol still fails the gate; it is only left out of the failure counts.
+SECONDARY_LINE = "secondary_line"
+NOT_TRADED = "not_traded"
+NOT_A_DATA_FAULT = (SECONDARY_LINE, NOT_TRADED)
+
+
+def is_secondary_line(symbol: str) -> bool:
+    """True for a share's block/odd-lot board: `نور4` beside `نور`.
+
+    They share the company but trade a handful of days a year, so scoring them
+    like the main line made 1,270 of 1,377 failures on 2026-12-22 meaningless.
+    """
+    return bool(re.search(r"[2-4]$", symbol)) and MarketInstrument.objects.filter(
+        symbol=symbol[:-1].strip(), source=MarketInstrument.Source.TSETMC
+    ).exists()
 
 
 def _as_gregorian_date(value, default: dt.date) -> dt.date:
@@ -253,6 +270,11 @@ def compute_symbol_integrity(
         and rejection_ratio > MAX_REJECTION_RATIO
     ):
         reason_codes.append("excessive_rejections")
+    if reason_codes and tse_calendar:
+        if halted and not expected_sessions:
+            reason_codes = [NOT_TRADED]
+        elif is_secondary_line(symbol):
+            reason_codes = [SECONDARY_LINE]
 
     missing_sessions = [day for day in sessions if day not in observed]
     return {

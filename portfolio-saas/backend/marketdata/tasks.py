@@ -48,7 +48,11 @@ from .admin_telemetry import (
     invalidate_ops_cache,
 )
 from .codal_pipeline import extract_report
-from .integrity import market_outage_windows, update_all_symbols_integrity
+from .integrity import (
+    NOT_A_DATA_FAULT,
+    market_outage_windows,
+    update_all_symbols_integrity,
+)
 from .models import (
     ApiRequestQuota,
     ArchiveFetchState,
@@ -572,8 +576,9 @@ def operational_health_check():
     # failure" therefore fired every 15 minutes forever and buried the five alerts
     # that do mean something. Alert on the share failing, not on the fact that any
     # does, so the signal is "this got worse" rather than "backfill is unfinished".
-    assessed = SymbolIntegrity.objects.count()
-    failed_integrity = SymbolIntegrity.objects.filter(passes_gate=False).count()
+    scored = SymbolIntegrity.objects.exclude(reason__in=NOT_A_DATA_FAULT)
+    assessed = scored.count()
+    failed_integrity = scored.filter(passes_gate=False).count()
     if assessed and failed_integrity / assessed > settings.INTEGRITY_FAILURE_RATE_THRESHOLD:
         alerts.append(("failed-integrity-assessments", {
             "failed": failed_integrity,

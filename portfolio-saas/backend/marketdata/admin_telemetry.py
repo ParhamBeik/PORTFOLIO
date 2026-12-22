@@ -50,6 +50,7 @@ from .models import (
     WorkflowRun,
 )
 from .coverage_report import build_coverage_report
+from .integrity import NOT_A_DATA_FAULT
 from .quota import get_quota_status
 from .workflows import quiet_skips_today
 
@@ -697,13 +698,14 @@ def _integrity_summary():
     crypto tokens no feature reads, failing only because nothing backfills them.
     "Not backfilled" and "gappy data" need different fixes, so keep them apart.
     """
-    integrity = SymbolIntegrity.objects.aggregate(
+    scored = SymbolIntegrity.objects.exclude(reason__in=NOT_A_DATA_FAULT)
+    integrity = scored.aggregate(
         assessed=Count("id"),
         passing=Count("id", filter=Q(passes_gate=True)),
     )
     integrity["failing"] = integrity["assessed"] - integrity["passing"]
     by_source = {}
-    for source, passes, reason in SymbolIntegrity.objects.values_list("source", "passes_gate", "reason").iterator():
+    for source, passes, reason in scored.values_list("source", "passes_gate", "reason").iterator():
         bucket = by_source.setdefault(source or "unknown", {"assessed": 0, "passing": 0, "not_backfilled": 0, "gappy": 0})
         bucket["assessed"] += 1
         if passes:

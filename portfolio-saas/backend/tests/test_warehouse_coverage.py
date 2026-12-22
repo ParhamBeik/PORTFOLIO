@@ -1540,6 +1540,22 @@ def test_gold_and_currency_use_feed_breadth_quoting_days(asset_class):
     assert calendars.is_closure_day(asset_class, "USD", date_open) is False
 
 
+def test_a_feed_that_drops_symbols_does_not_turn_later_days_into_holidays():
+    """76 symbols became 37 on 1405-06-11; half the old peak hid every later day."""
+    counts = [(f"1405-05-{d:02d}", 1 if d % 7 == 0 else 20) for d in range(1, 31)]
+    counts += [(f"1405-06-{d:02d}", 1 if d % 7 == 0 else 9) for d in range(1, 31)]
+    GoldCurrencyHistory.objects.bulk_create(
+        GoldCurrencyHistory(symbol=f"SYM{i}", date=day, close_price=Decimal("1"), unit="Toman")
+        for day, n in counts for i in range(n)
+    )
+
+    quoting = calendars.gold_currency_quoting_days(start="1405-05-01", end="1405-06-30")
+
+    assert {day for day, n in counts if n == 1}.isdisjoint(quoting)
+    # Only the first days after the drop, still beside the busy ones, may be lost.
+    assert {day for day, n in counts if n == 9 and day > "1405-06-15"} <= quoting
+
+
 def test_gold_currency_fails_closed_when_feed_too_thin_to_trust():
     GoldCurrencyHistory.objects.create(
         symbol="USD", date="1404-08-01", close_price=Decimal("100"), unit="Toman",
