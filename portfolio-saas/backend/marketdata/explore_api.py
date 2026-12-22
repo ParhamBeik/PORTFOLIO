@@ -179,7 +179,8 @@ def _monthly_sales(symbol, start, end):
 
 # Every template carries these; the rest (cost of revenue, gross profit,
 # borrowings, ...) are shown when the sheet has them. A bank has no gross profit.
-_INCOME_REQUIRED = {"income.operating_revenue", "income.continuing_profit", "income.net_profit"}
+# `income_reconciles` decides which profit lines must be there to prove the net.
+_INCOME_REQUIRED = {"income.operating_revenue", "income.net_profit"}
 _BALANCE_REQUIRED = {"balance.total_assets", "balance.total_liabilities", "balance.total_equity"}
 
 
@@ -218,7 +219,7 @@ def _income_statements(symbol, start, end, *, latest=None):
     candidates = defaultdict(lambda: defaultdict(list))
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
-        extraction__parser_version=settings.CODAL_STATEMENT_PARSER_VERSION,
+        extraction__parser_version__in=settings.CODAL_STATEMENT_SHOWN_VERSIONS,
         verification_status=CodalVerification.RECONCILED,
         fact_code__startswith="income.",
         unit__in=list(_TO_MILLION_RIAL), currency="IRR",
@@ -303,7 +304,7 @@ def _balance_sheets(symbol, start, end, *, latest=None):
     candidates = defaultdict(lambda: defaultdict(list))
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
-        extraction__parser_version=settings.CODAL_STATEMENT_PARSER_VERSION,
+        extraction__parser_version__in=settings.CODAL_STATEMENT_SHOWN_VERSIONS,
         verification_status=CodalVerification.RECONCILED,
         fact_code__startswith="balance.",
         unit__in=list(_TO_MILLION_RIAL), currency="IRR",

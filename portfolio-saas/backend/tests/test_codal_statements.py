@@ -588,3 +588,168 @@ def test_numeric_zero_value_in_datasource_is_not_treated_as_blank():
     facts = {f["fact_code"]: f for f in _parse(zero_num)}
     assert facts["income.discontinued_profit"]["numeric_value"] == Decimal("0")
     assert all(f["verification_status"] == "reconciled" for f in facts.values())
+
+
+# ---------------------------------------------------------------- layouts v6 refused
+
+def _layout(name, symbol, company, period_end, *, consolidated=False, replace=()):
+    content = (FIXTURES / f"{name}_v8.html").read_bytes()
+    for old, new in replace:
+        assert old.encode() in content
+        content = content.replace(old.encode(), new.encode())
+    facts = parse_statement(
+        content, symbol=symbol, company_name=company, title="صورت های مالی",
+        period_end=period_end, is_consolidated=consolidated, is_audited=False,
+    )
+    statuses = {fact["verification_status"] for fact in facts}
+    return {fact["fact_code"]: fact["numeric_value"] for fact in facts}, statuses
+
+
+INSURER = ("بخاور", "بیمه زندگی خاورمیانه", "1405-06-31")
+
+
+def test_a_symbol_in_the_newer_place_names_the_issuer():
+    values, statuses = _layout("display_symbol_income", "آ س پ", "آ.س.پ", "1405-06-31")
+    assert statuses == {"reconciled"} and values["income.net_profit"]
+    # It still has to be this issuer's symbol.
+    assert _layout("display_symbol_income", "فولاد", "آ.س.پ", "1405-06-31") == ({}, set())
+
+
+def test_a_clash_in_an_unread_column_does_not_withhold_the_sheet():
+    values, statuses = _layout(
+        "repeated_cell_balance", "وساخت", "سرمایه گذاری ساختمان ایران", "1405-06-31", consolidated=True,
+    )
+    assert statuses == {"reconciled"}
+    assert values["balance.total_assets"] == Decimal("114699364")
+    assert values["balance.total_equity"] == Decimal("108419478")
+
+
+@pytest.mark.parametrize("name,issuer,assets", [
+    ("insurer_two_sided_balance", INSURER, "103187902"),
+    ("investment_two_sided_balance", ("وشمال", "سرمایه گذاری چشم انداز توسعه شمال", "1403-06-31"), "1798708"),
+])
+def test_a_two_sided_balance_sheet_reads_both_sides(name, issuer, assets):
+    values, statuses = _layout(name, *issuer)
+    assert statuses == {"reconciled"}
+    assert values["balance.total_assets"] == Decimal(assets)
+    assert values["balance.total_liabilities"] + values["balance.total_equity"] == Decimal(assets)
+
+
+def test_repeated_profit_lines_with_one_figure_are_read():
+    issuer = ("سفارس", "سیمان فارس و خوزستان", "1403-05-31")
+    values, statuses = _layout("investment_income", *issuer)
+    assert statuses == {"reconciled"}
+    assert values["income.operating_revenue"] == Decimal("159190")
+    assert values["income.net_profit"] == Decimal("18047")
+
+
+def test_an_insurer_is_proven_by_profit_before_tax_plus_tax():
+    values, statuses = _layout("insurer_income", *INSURER)
+    assert statuses == {"reconciled"}
+    assert values["income.operating_revenue"] == Decimal("54865979")
+    assert values["income.net_profit"] == Decimal("3827844")
+    # The proof is real: a tax that does not fit the net profit certifies nothing.
+    page = (FIXTURES / "insurer_income_v8.html").read_text()
+    tax = re.search(r'\{[^{}]*"value":"مالیات بر درآمد"[^{}]*\}', page).group(0)
+    row = re.search(r'"address":"A(\d+)"', tax).group(1)
+    cell = re.search(r'\{[^{}]*"address":"B%s"[^{}]*\}' % row, page).group(0)
+    _, broken = _layout("insurer_income", *INSURER, replace=[
+        (cell, re.sub(r'"value":"[^"]*"', '"value":"-5"', cell)),
+    ])
+    assert broken == {"extracted"}
+
+
+def test_a_fund_is_named_as_a_fund_not_a_broken_statement():
+    fund = b'<html><script>var datasource = {"title_En": "Closed End Financial Statement", "sheets": []};</script></html>'
+    assert statement_abstain_reason(fund, title="صورتهای مالی") == "fund_template"
+    assert statement_abstain_reason(INTERIM, title="صورتهای مالی") == "no_statement_sheet"
+
+
+# ------------------------------------------------- Codal's own notices saved as filings
+
+CHALLENGE = (Path(__file__).parent / "fixtures/codal_direct/captcha_challenge.html").read_bytes()
+# As archived in October 2026: the Persian text encoded to UTF-8 twice.
+GARBLED_CHALLENGE = CHALLENGE.decode("utf-8").encode("utf-8").decode("latin-1").encode("utf-8")
+ERROR_PAGE = "<!DOCTYPE html><html><head><title>خطای سیستمی</title></head><body>کدال</body></html>".encode()
+
+
+def test_codals_own_notices_are_told_from_filings():
+    from marketdata.codal_storage import is_origin_notice
+
+    assert all(map(is_origin_notice, (CHALLENGE, GARBLED_CHALLENGE, ERROR_PAGE)))
+    assert not any(map(is_origin_notice, (INTERIM, ANNUAL_BALANCE, OPINION)))
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("notice", [GARBLED_CHALLENGE, ERROR_PAGE])
+def test_an_archived_notice_is_fetched_again(monkeypatch, notice):
+    pages = {"": OPINION, "1": INTERIM, "0": INTERIM_BALANCE}
+    fetched = _serve(monkeypatch, pages)
+    archived = {**pages, "1": notice}
+    monkeypatch.setattr(codal_pipeline, "load_artifact", lambda artifact: archived[
+        (re.search(r"sheetId=(\d+)", artifact.source_url) or [None, ""])[1]
+    ])
+    announcement = _filing("archived-notice")
+    codal_pipeline.extract_report(announcement.pk)
+    fetched.clear()
+
+    report, _ = codal_pipeline.extract_report(announcement.pk)
+    assert fetched == [SOURCE + "&sheetId=1"]  # only the bad page, once
+    assert report.status == CodalReport.Status.PARSED
+
+
+@pytest.mark.django_db
+def test_an_archived_notice_stays_retryable_while_codal_refuses(monkeypatch):
+    _serve(monkeypatch, {"": OPINION, "1": CodalBlockedNetwork("captcha_challenge@codal.ir"), "0": INTERIM_BALANCE})
+    monkeypatch.setattr(codal_pipeline, "load_artifact", lambda artifact: GARBLED_CHALLENGE)
+    report, _ = codal_pipeline.extract_report(_filing("still-refused").pk)
+    assert report.status == CodalReport.Status.BLOCKED_NETWORK
+
+
+@pytest.mark.django_db
+def test_figures_proven_by_the_previous_reader_stay_visible(make_user):
+    MarketInstrument.objects.create(
+        source=MarketInstrument.Source.TSETMC, category=MarketInstrument.Category.STOCK,
+        symbol="فولاد", name="Foolad", eligible=True,
+    )
+    report = CodalReport.objects.create(
+        announcement=_filing("read-by-v6"), category=CodalAnnouncement.Category.STATEMENTS,
+        period_end="1405-03-31", is_audited=False, parser_version="6",
+    )
+    checksum = hashlib.sha256(INTERIM).hexdigest()
+    artifact = CodalArtifact.objects.create(
+        report=report, kind=CodalArtifact.Kind.HTML, source_url=SOURCE, checksum_sha256=checksum,
+        s3_key="stored", fetch_status=CodalArtifact.FetchStatus.STORED,
+    )
+    _persist_parsed(report, artifact, ParsedDocument(facts=_parse()))
+    client = APIClient()
+    client.force_authenticate(user=make_user())
+    assert client.get("/api/explore/stocks/فولاد/").data["financial_metrics"]["status"] == "verified"
+
+
+@pytest.mark.django_db
+def test_a_filing_codal_answers_with_an_error_waits_before_the_next_try(monkeypatch):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from marketdata import codal_storage, tasks
+
+    monkeypatch.setattr(codal_storage, "origin_unreachable", lambda **kw: False)
+    monkeypatch.setattr(tasks, "_queue_slots", lambda *a: (10, 0))
+    sent = []
+    monkeypatch.setattr(tasks, "_dispatch_codal_ids", lambda ids, slots: sent.append(list(ids)) or len(ids))
+    for code, error in (("error-page", "origin_error_page@codal.ir"), ("timeout", "ReadTimeout@codal.ir")):
+        report = CodalReport.objects.create(
+            announcement=_filing(code), status=CodalReport.Status.BLOCKED_NETWORK,
+        )
+        CodalArtifact.objects.create(
+            report=report, kind=CodalArtifact.Kind.HTML, source_url=SOURCE,
+            fetch_status=CodalArtifact.FetchStatus.BLOCKED_NETWORK, error_code=error,
+        )
+    waiting = CodalAnnouncement.objects.get(code="error-page").pk
+    other = CodalAnnouncement.objects.get(code="timeout").pk
+    tasks.queue_codal_extractions()
+    CodalReport.objects.update(updated_at=timezone.now() - timedelta(days=8))
+    tasks.queue_codal_extractions()
+    assert sent[0] == [other] and set(sent[1]) == {waiting, other}

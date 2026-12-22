@@ -352,7 +352,7 @@ def queue_codal_extractions():
     successful extraction should not be retried every night.
     """
 
-    from .codal_storage import origin_unreachable
+    from .codal_storage import ORIGIN_ERROR_PAGE, origin_unreachable
 
     outcome = _ledgered("queue_codal_extractions", endpoint="codal_artifacts")
     if not settings.CODAL_ENABLED:
@@ -398,9 +398,19 @@ def queue_codal_extractions():
             CodalReport.Status.FAILED,
         ))
     )
+    # Codal answers some filings with its own error page for days. Retrying those
+    # on every sweep would let them hold the newest-first slots.
+    waiting = CodalArtifact.objects.filter(
+        error_code__startswith=ORIGIN_ERROR_PAGE,
+        fetch_status=CodalArtifact.FetchStatus.BLOCKED_NETWORK,
+        report__updated_at__gt=timezone.now() - timedelta(
+            seconds=settings.CODAL_ERROR_PAGE_RETRY_SECONDS
+        ),
+    ).values("report__announcement_id")
     ids = [] if origin_down else list(
         CodalAnnouncement.objects.filter(has_artifact)
         .filter(Q(report__isnull=True) | retryable)
+        .exclude(pk__in=waiting)
         .exclude(pk__in=pending_ids)
         .order_by("-date_publish", "-time_publish")
         .values_list("id", flat=True)[:limit]

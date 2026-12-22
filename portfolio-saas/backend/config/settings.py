@@ -682,6 +682,8 @@ CODAL_HTTP_PROXY = os.getenv("CODAL_HTTP_PROXY", "") or IRAN_EGRESS_PROXY
 # and one probe per cooldown notices when it comes back.
 CODAL_ORIGIN_FAILURE_THRESHOLD = int(os.getenv("CODAL_ORIGIN_FAILURE_THRESHOLD", "10"))
 CODAL_ORIGIN_COOLDOWN_SECONDS = int(os.getenv("CODAL_ORIGIN_COOLDOWN_SECONDS", "900"))
+# How long a filing waits after Codal answered it with its own error page.
+CODAL_ERROR_PAGE_RETRY_SECONDS = int(os.getenv("CODAL_ERROR_PAGE_RETRY_SECONDS", str(7 * 86400)))
 
 # Direct discovery from codal.ir's own search (docs/CODAL-DIRECT-MIGRATION.md).
 # Phase 1 is SHADOW mode: it fills CodalLetter/CodalDiscoveryDay only and never
@@ -726,7 +728,11 @@ CODAL_S3_REGION = os.getenv("CODAL_S3_REGION", "us-east-1")
 # of its current status -- not wired to any auto-reprocessing yet, just the
 # version stamp CodalReport/CodalParsedTable/CodalFact rows carry.
 CODAL_PARSER_VERSION = os.getenv("CODAL_PARSER_VERSION", "7")
-CODAL_STATEMENT_PARSER_VERSION = os.getenv("CODAL_STATEMENT_PARSER_VERSION", "6")
+CODAL_STATEMENT_PARSER_VERSION = os.getenv("CODAL_STATEMENT_PARSER_VERSION", "8")
+# Versions whose proven figures may still be shown. Version 8 reads more layouts
+# than 6 and proves them by the same sums, so 6 stays visible while every filing
+# is read again; dropping it would blank the Explore page for that whole time.
+CODAL_STATEMENT_SHOWN_VERSIONS = ("6", CODAL_STATEMENT_PARSER_VERSION)
 
 # 14, not 30. At 30 the nightly prune had never deleted a row -- the ledger was
 # only 20 days old -- while the table grew to 877 MB on 845k rows, because
