@@ -5,8 +5,34 @@ Two nightly facts to know first:
 - The server dumps the Portfolio database at 03:15 UTC, encrypts it with a
   passphrase, and keeps **one** copy on its own disk. If the server is lost, that
   copy is lost too.
-- `scripts/offsite_backup.sh` sends that encrypted file somewhere else. It is
-  **not switched on** until the steps below are done.
+- **Decision (Parham, 23 December 2026): the second copy goes only to his external
+  USB drive.** No storage company is used. `scripts/offsite_backup.sh` can send
+  the file to one, but it is not set up and nothing runs it.
+
+## Copy to the USB drive (Parham does these)
+
+1. **Save the passphrase away from the server**, once. Without it every copy is
+   useless. This stores it in the Mac's Keychain and prints nothing:
+
+   ```bash
+   security add-generic-password -U -a portfolio -s portfolio-backup-passphrase -w "$(ssh vps cat /root/.portfolio_backup_passphrase)"
+   ```
+
+   Then keep a second copy in a password manager or on paper, not on the drive.
+2. **Plug in the drive.** It needs at least 50 GB free.
+3. **Run the copy** from the `portfolio-saas` folder, with the drive's own name:
+
+   ```bash
+   scripts/pull_vps_archive_to_usb.sh /Volumes/YOUR_DRIVE
+   ```
+
+   It checks every checksum and must end with `Done`. It also copies the other
+   app's backup and the retired-app archive.
+4. **Repeat every week**, and unplug the drive afterwards. If the server is lost,
+   everything since the last copy is lost too. Nothing reminds you or alerts.
+5. **Tidy up now and then.** Each copy adds about 4 GB and the script never deletes
+   old ones. Keep at least the newest three.
+6. **Do one real restore test** ("Restore test on a real dump" below).
 
 ## Sizes (measured 22 December 2026)
 
@@ -21,7 +47,7 @@ The dump does not cover the Codal files, `.env.production` or the secrets folder
 Codal files can be downloaded again from Codal, slowly. Keep the secrets in a
 password manager.
 
-## Where to send the copy
+## Outside storage (not chosen, kept as an option)
 
 "Reached" means the server opened a connection on 22 December 2026. No upload was
 tried, so real upload speed is unknown everywhere. Prices change; check before
@@ -42,16 +68,9 @@ inside Iran. A second, occasional copy abroad or on USB covers the rest.
 
 The storage company only ever holds an encrypted file.
 
-## Switch it on (Parham does these)
+### Switching it on, if that ever changes
 
-1. **Save the passphrase away from the server.** Without it every copy is useless.
-   This stores it in the Mac's Keychain and prints nothing:
-
-   ```bash
-   security add-generic-password -U -a portfolio -s portfolio-backup-passphrase -w "$(ssh vps cat /root/.portfolio_backup_passphrase)"
-   ```
-
-   Then keep a second copy in a password manager or on paper.
+1. **Save the passphrase** as in step 1 of the USB section.
 2. **Create a private bucket** at the chosen company, and an access key that can
    use only that bucket. Turn on versioning if offered: it lets you undo a deletion
    by someone who breaks into the server.
