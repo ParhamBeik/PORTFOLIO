@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Weekly VPS self-optimization:
+# 1. Compacts TimescaleDB compressed chunk shells > 1 MB via VACUUM FULL
+# 2. Online REINDEX CONCURRENTLY + ANALYZE on high-churn/prune tables (zero write lock)
+# 3. Prunes stopped containers, unused Docker images (>72h), build cache (>168h)
+# 4. Cleans apt cache, old runner _diag logs (>7d), and vacuums journals to 32M
+set -Eeuo pipefail
+
+ts="$(date -u +%FT%TZ)"
+avail_before="$(df -Pk / | awk 'NR==2 {print $4}')"
+
+p_user="$(docker exec portfolio-saas-db-1 printenv POSTGRES_USER)"
+p_db="$(docker exec portfolio-saas-db-1 printenv POSTGRES_DB)"
+chunks_compacted=0
+while IFS= read -r fqname; do
+  [[ -n "${fqname}" ]] || continue
+  docker exec portfolio-saas-db-1 psql -U "${p_user}" -d "${p_db}" -q -c "VACUUM FULL ${fqname};"
+  chunks_compacted=$((chunks_compacted + 1))
+done < <(docker exec portfolio-saas-db-1 psql -U "${p_user}" -d "${p_db}" -t -A -c "
+  SELECT c.chunk_schema || '.' || c.chunk_name
+  FROM timescaledb_information.chunks c
+  JOIN pg_stat_user_tables s ON s.schemaname = c.chunk_schema AND s.relname = c.chunk_name
+  WHERE c.is_compressed = true AND pg_total_relation_size(s.relid) > 1048576
+  ORDER BY pg_total_relation_size(s.relid) DESC;
+")
+
+# 2. Online index compaction on prune/retention-churned tables
+for tbl in history_adobservation ml_adprediction analytics_dailyinventorysnapshot; do
+  docker exec bama-postgres psql -U postgres -d bama_saas -q -c "REINDEX TABLE CONCURRENTLY public.${tbl};" || true
+  docker exec bama-postgres psql -U postgres -d bama_saas -q -c "VACUUM (PARALLEL 0, ANALYZE) public.${tbl};" || true
+done
+docker exec portfolio-saas-db-1 psql -U "${p_user}" -d "${p_db}" -q -c "REINDEX TABLE CONCURRENTLY public.marketdata_workflowrun;" || true
+docker exec portfolio-saas-db-1 psql -U "${p_user}" -d "${p_db}" -q -c "VACUUM (PARALLEL 0, ANALYZE) public.marketdata_workflowrun;" || true
+
+# 3. Prune unused Docker objects
+docker container prune -f >/dev/null 2>&1 || true
+docker image prune -a --filter "until=72h" -f >/dev/null 2>&1 || true
+docker builder prune -a --filter "until=168h" -f >/dev/null 2>&1 || true
+
+# 4. Host caches, runner logs (>7d), and systemd journals
+apt-get clean >/dev/null 2>&1 || true
+find /opt/gh-runners/*/_diag -type f -mtime +7 -delete 2>/dev/null || true
+journalctl --rotate >/dev/null 2>&1 || true
+journalctl --vacuum-size=32M >/dev/null 2>&1 || true
+
+avail_after="$(df -Pk / | awk 'NR==2 {print $4}')"
+use_pct="$(df -P / | awk 'NR==2 {print $5}')"
+reclaimed_mb=$(( (avail_after - avail_before) / 1024 ))
+echo "${ts} ok chunks_compacted=${chunks_compacted} reclaimed_mb=${reclaimed_mb} avail_mb=$((avail_after / 1024)) disk_use=${use_pct}"

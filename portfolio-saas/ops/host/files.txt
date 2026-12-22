@@ -1,0 +1,10 @@
+# file here             path on the server                        mode
+vps-backup.sh           /usr/local/sbin/vps-backup.sh             755
+vps-self-optimize.sh    /usr/local/sbin/vps-self-optimize.sh      755
+vps-throttle-guard.sh   /usr/local/sbin/vps-throttle-guard.sh     755
+vps-scorecard.py        /usr/local/sbin/vps-scorecard.py          755
+vps-export-monthly.sh   /usr/local/sbin/vps-export-monthly.sh     755
+vps-disk-watermark.sh   /usr/local/sbin/vps-disk-watermark.sh     755
+app-release             /usr/local/sbin/app-release               755
+datamoat-collect.py     /opt/apps/vps-datamoat/collect.py         755
+crontab.root            crontab:root                              -

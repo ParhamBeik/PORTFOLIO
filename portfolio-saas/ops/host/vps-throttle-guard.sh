@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# Unified 2-tier VPS resource guard (replaces legacy pause-only throttle + disk-watermark scripts).
+#   Tier 1 (SOFT):      psi_io avg60 > 65.0 -> cap Tier-3 CPUs to 0.25 (containers stay up; zero ops_check false alarms).
+#   Tier 2 (EMERGENCY): MemAvailable < 450 MB OR disk >= 85% OR free < 4 GiB -> docker stop -t 10 Tier-3 (actually frees RAM/disk I/O).
+# Recovery requires 3 consecutive green minutes (and mem >= 700 MB, disk <= 82%, free >= 6 GiB when recovering from STOPPED).
+set -euo pipefail
+
+STATE_FILE="/run/vps-throttle.state"
+ORIG_CPU_FILE="/run/vps-throttle.orig-cpus"
+TS_UTC="$(date -u +%FT%TZ)"
+TIER3_CONTAINERS=(
+  "portfolio-saas-celery_worker_quant-1"
+  "bama-ml"
+  "portfolio-saas-celery_worker_codal-1"
+  "portfolio-saas-celery_worker_archive-1"
+)
+SOFT_CPUS="0.25"
+
+mem_avail_mb="$(awk '/MemAvailable:/ {printf "%d", $2/1024}' /proc/meminfo)"
+read -r _total _used disk_avail_kb disk_use_pct _ < <(df -Pk / | awk 'NR==2 {print $2, $3, $4, $5}')
+disk_use_pct="${disk_use_pct%%%}"
+# Use avg60 ($3) instead of avg10 ($2) so 10-second bursts do not flap the guard.
+psi_io="$(awk '/^some/ {split($3,a,"="); printf "%.2f", a[2]}' /proc/pressure/io 2>/dev/null || echo "0.00")"
+
+level="OK"
+reason=""
+if [ "${mem_avail_mb}" -lt 450 ]; then
+  level="EMERGENCY"
+  reason="mem_avail_mb=${mem_avail_mb}<450"
+elif [ "${disk_use_pct}" -ge 85 ] || [ "${disk_avail_kb}" -lt 4194304 ]; then
+  level="EMERGENCY"
+  reason="disk_use_pct=${disk_use_pct}%,avail_kb=${disk_avail_kb}"
+elif awk -v p="$psi_io" 'BEGIN{exit !(p > 65.0)}'; then
+  level="SOFT"
+  reason="psi_io_avg60=${psi_io}>65.0"
+fi
+
+prev_state="OK"
+green_streak=0
+if [ -f "${STATE_FILE}" ]; then
+  read -r prev_state green_streak < "${STATE_FILE}" || true
+fi
+
+save_orig_cpus() {
+  [ -f "${ORIG_CPU_FILE}" ] && return 0
+  : > "${ORIG_CPU_FILE}"
+  for cname in "${TIER3_CONTAINERS[@]}"; do
+    nano="$(docker inspect -f '{{.HostConfig.NanoCpus}}' "${cname}" 2>/dev/null || echo "")"
+    if [ -n "${nano}" ]; then
+      cpus="$(awk -v n="${nano}" 'BEGIN{if(n<=0) print "0"; else printf "%.2f", n/1000000000}')"
+      echo "${cname} ${cpus}" >> "${ORIG_CPU_FILE}"
+    fi
+  done
+}
+
+restore_orig_cpus() {
+  if [ -f "${ORIG_CPU_FILE}" ]; then
+    while read -r cname cpus; do
+      [ -z "${cname}" ] && continue
+      docker update --cpus="${cpus}" "${cname}" >/dev/null 2>&1 || true
+    done < "${ORIG_CPU_FILE}"
+    rm -f "${ORIG_CPU_FILE}"
+  fi
+}
+
+if [ "${level}" = "EMERGENCY" ]; then
+  echo "STOPPED 0" > "${STATE_FILE}"
+  stopped_any=0
+  for cname in "${TIER3_CONTAINERS[@]}"; do
+    running="$(docker inspect -f '{{.State.Running}}' "${cname}" 2>/dev/null || echo absent)"
+    if [ "${running}" = "true" ]; then
+      docker stop -t 10 "${cname}" >/dev/null 2>&1 || true
+      echo "${TS_UTC} THROTTLE_STOP target=${cname} reason=${reason}"
+      stopped_any=1
+    fi
+  done
+  if [ "${stopped_any}" -eq 0 ] && [ "${prev_state}" != "STOPPED" ]; then
+    echo "${TS_UTC} THROTTLE_STOP_ACTIVE reason=${reason}"
+  fi
+elif [ "${level}" = "SOFT" ]; then
+  if [ "${prev_state}" = "STOPPED" ]; then
+    echo "STOPPED 0" > "${STATE_FILE}"
+    exit 0
+  fi
+  save_orig_cpus
+  echo "SOFT 0" > "${STATE_FILE}"
+  for cname in "${TIER3_CONTAINERS[@]}"; do
+    running="$(docker inspect -f '{{.State.Running}}' "${cname}" 2>/dev/null || echo absent)"
+    if [ "${running}" = "true" ]; then
+      docker update --cpus="${SOFT_CPUS}" "${cname}" >/dev/null 2>&1 || true
+    fi
+  done
+  if [ "${prev_state}" != "SOFT" ]; then
+    echo "${TS_UTC} THROTTLE_SOFT cpus=${SOFT_CPUS} reason=${reason}"
+  fi
+else
+  if [ "${prev_state}" != "OK" ]; then
+    if [ "${prev_state}" = "STOPPED" ] && { [ "${mem_avail_mb}" -lt 700 ] || [ "${disk_use_pct}" -gt 82 ] || [ "${disk_avail_kb}" -lt 6291456 ]; }; then
+      echo "STOPPED 0" > "${STATE_FILE}"
+      exit 0
+    fi
+    green_streak=$((green_streak + 1))
+    if [ "${green_streak}" -ge 3 ]; then
+      echo "OK 0" > "${STATE_FILE}"
+      for cname in "${TIER3_CONTAINERS[@]}"; do
+        docker unpause "${cname}" >/dev/null 2>&1 || true
+        running="$(docker inspect -f '{{.State.Running}}' "${cname}" 2>/dev/null || echo absent)"
+        if [ "${running}" = "false" ]; then
+          docker start "${cname}" >/dev/null 2>&1 || true
+          echo "${TS_UTC} THROTTLE_START target=${cname} mem_avail_mb=${mem_avail_mb} disk_use_pct=${disk_use_pct}"
+        fi
+      done
+      restore_orig_cpus
+      echo "${TS_UTC} THROTTLE_CLEAR mem_avail_mb=${mem_avail_mb} disk_use_pct=${disk_use_pct}"
+    else
+      echo "${prev_state} ${green_streak}" > "${STATE_FILE}"
+    fi
+  else
+    echo "OK 0" > "${STATE_FILE}"
+  fi
+fi
