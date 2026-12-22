@@ -186,10 +186,14 @@ class LedgerEntryDetailView(APIView):
     def patch(self, request, account_id, entry_id):
         form = LedgerEntryPatchSerializer(data=request.data)
         form.is_valid(raise_exception=True)
+        fields = dict(form.validated_data)
+        if "asset_key" in fields:
+            fields["asset"] = resolve_asset_key(request.user, fields.pop("asset_key"))
+            if fields["asset"] is None:
+                return Response({"detail": "Unknown asset_key."}, status=400)
         try:
             entry = update_ledger_entry(
-                user=request.user, account_id=account_id, entry_id=entry_id,
-                **form.validated_data,
+                user=request.user, account_id=account_id, entry_id=entry_id, **fields,
             )
         except LedgerEntry.DoesNotExist:
             return Response({"detail": "Ledger entry not found."}, status=404)

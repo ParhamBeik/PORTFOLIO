@@ -25,6 +25,9 @@ backups**. Portfolio features compute from its full history, so its data is
    - Pull backups and cold archives onto an external USB drive via
      `scripts/pull_vps_archive_to_usb.sh /Volumes/<DRIVE>` (never onto the
      Mac's internal SSD).
+   - `scripts/offsite_backup.sh` can also copy that dump to outside storage. It is
+     not set up: on 2026-12-23 Parham chose the USB drive only
+     ([BACKUP-RUNBOOK.md](BACKUP-RUNBOOK.md)).
 
 ## Why
 

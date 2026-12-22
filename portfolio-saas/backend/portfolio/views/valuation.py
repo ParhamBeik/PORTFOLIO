@@ -8,15 +8,14 @@ from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from django.conf import settings
 from django.core.cache import cache
-from django.db.models import Avg, Count, Max, Q, Sum
-from django.db.models.functions import TruncDate
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from ..models import Account, Holding, LedgerEntry, Liability, Price, Snapshot, Transaction, USD_QUOTED_KEYS
+from ..models import Account, Holding, LedgerEntry, Liability, Price, Snapshot, Transaction
 from ..services import get_latest_prices, value_account, value_user
 from ..services.catalog import resolve_asset_key
 from ..services.valuation import (
@@ -28,21 +27,19 @@ from ..services.valuation import (
 from ..services.visibility import hidden_asset_ids
 from ..services.deflator import CpiUnavailable, cpi_for_date, cpi_unavailable_body, normalize_basis
 from ..services.performance import account_performance
+from ..services.price_history import correction_shifts, price_history
 from ._common import _express_real_toman, _express_usd_real, _fx_rate, _int_param, _scope, _with_usd
 from marketdata import jalali
 from marketdata.codal_discovery import promoting
-from marketdata.currency import is_tse_priced, requires_declared_unit, to_toman
+from marketdata.currency import is_tse_priced
 from marketdata.integrity import MAX_FORWARD_FILL_SESSIONS, MIN_COVERAGE, compute_symbol_integrity
 from marketdata.jalali import from_gregorian, tehran_day, tehran_midnight
 from marketdata.models import (
-    DailyStockHistory,
     GoldCurrencyHistory,
-    MarketCandle,
-    RejectedRecord,
     SymbolIntegrity,
 )
 from marketdata.provenance import (
-    daily_bar_price, toman_per_dollar, toman_per_tether, toman_rate_kwargs, toman_rate_tables,
+    toman_per_dollar, toman_per_tether,
 )
 
 
@@ -348,25 +345,25 @@ def _net_flows_after(accounts, series, basis):
     The chart's headline change is last minus first, so without this a deposit
     read as a gain: adding 1B Toman of cash printed "+70%" in green. Opening
     cash counts too -- it is money brought in, and the rebuilt history before
-    it does not hold it. `None` when a flow cannot be expressed in the basis.
+    it does not hold it. So does a trade in a portfolio that does not track
+    cash: its money comes from and goes back outside. `None` when a flow cannot be expressed in the basis.
     """
     if not series or not accounts:
         return "0"
-    from ..services.ledger import active_entries
+    from ..services.ledger import external_flows
     from ..services.performance import _flow_amount
 
     # The first point is that day's close, so a flow on the same day is inside it.
     first_day = datetime.strptime(series[0]["date"], "%Y-%m-%d").date()
     start = tehran_midnight(first_day + timedelta(days=1))
-    kinds = [LedgerEntry.Kind.DEPOSIT, LedgerEntry.Kind.WITHDRAWAL, LedgerEntry.Kind.OPENING_CASH]
     net = Decimal("0")
-    for entry in active_entries(accounts, kinds=kinds):
+    for entry, sign in external_flows(accounts):
         if entry.timestamp < start:
             continue
         amount = _flow_amount(entry, basis)
         if amount is None:
             return None
-        net += -amount if entry.kind == LedgerEntry.Kind.WITHDRAWAL else amount
+        net += sign * amount
     return str(net.quantize(Decimal("0.01")))
 
 
@@ -501,9 +498,13 @@ class SnapshotListView(APIView):
                 "is_estimated": False, "is_session_close": False,
             })
 
+            # A corrected opening was wrong on every recorded day, not only today.
+            shifts = correction_shifts(request.user, account)
             series = []
             for row in daily:
                 total = Decimal(row["total_value_tomans"] or 0)
+                if row["day"] < today:
+                    total += shifts.get(row["day"].isoformat(), 0)
                 day_str = row["day"].strftime("%Y-%m-%d")
                 series.append({
                     "timestamp": day_str,
@@ -646,184 +647,7 @@ class LatestPricesView(APIView):
 
 
 #: Widest window the price-history screen may ask for, in days.
-
-
 PRICE_HISTORY_MAX_DAYS = 1825
-
-#: Rejection verdicts covering the two tables this screen reads directly. A day
-#: the warehouse already judged bad must not be drawn as a fact; the daily-bar
-#: branch gets the same filter for free from `provenance.daily_bar_price`.
-
-
-_PRICE_HISTORY_REJECTIONS = (
-    "stock_candle_unadjusted",
-    "stock_candle_adjusted",
-    "stock_history_unadjusted",
-    "stock_history_adjusted",
-    "gold_daily",
-)
-
-
-def _rejected_dates(symbol, since_jalali):
-
-    return set(
-        RejectedRecord.objects.disqualifying().filter(
-            symbol=symbol,
-            date__gte=since_jalali,
-            endpoint__in=_PRICE_HISTORY_REJECTIONS,
-        ).values_list("date", flat=True)
-    )
-
-
-def _tse_price_history(asset, since_jalali):
-    """TSE daily closes, Rial and provider-verbatim like the rest of the table."""
-
-    rejected = _rejected_dates(asset.tse_symbol, since_jalali)
-
-    def candles(timeframe):
-        rows = (
-            MarketCandle.objects.filter(
-                symbol=asset.tse_symbol,
-                timeframe=timeframe,
-                close_price__gt=0,
-                date_time__gte=since_jalali,
-            )
-            .order_by("date_time")
-            .values_list("date_time", "close_price")
-        )
-        # `date_time` is stored BOTH bare ("1405-05-09") and suffixed with a
-        # time, so one session can arrive as two rows; key by day and let the
-        # later one win rather than plotting the same close twice.
-        return {str(stamp).split()[0]: float(close) for stamp, close in rows}
-
-    # Two unadjusted feeds of the same closes (0 of 190 shared prod days
-    # differ by 1%), and each has holes the other fills: the candles for
-    # فولاد lacked 18 early and 3 late sessions of a 90-day window, while for
-    # فملی it was the daily history that ended 3 sessions early. Merge them,
-    # the candle winning a shared day as it always has; the adjusted series is
-    # a different price and stays a last resort. A halted or closed day is
-    # padded in the daily history with the last price and zero volume and
-    # trades (see `calendars.symbol_halt_days`); it printed nothing, so it is
-    # not a point.
-    daily = {
-        day: float(close)
-        for day, close in DailyStockHistory.objects.filter(
-            Q(tvol__gt=0) | Q(tno__gt=0),
-            symbol=asset.tse_symbol, date__gte=since_jalali, pl__gt=0,
-        ).values_list("date", "pl")
-    }
-    for series in ({**daily, **candles(MarketCandle.UNADJUSTED)}, candles(MarketCandle.ADJUSTED)):
-        by_day = {day: close for day, close in series.items() if day not in rejected}
-        if by_day:
-            return (
-                [{"date": day, "price": by_day[day]} for day in sorted(by_day)],
-                "TSETMC daily close",
-            )
-    return [], ""
-
-
-def _brs_price_history(asset, since_jalali):
-    """Provider daily closes for a BRS-quoted asset, in Toman.
-
-    The warehouse stores this table provider-verbatim: IRR-quoted symbols were
-    converted on ingest, but XAUUSD stays in dollars and BTC in Tether, each
-    row carrying its own declared `unit`. Convert at the matching rate of the
-    row's OWN date and refuse a row whose unit will not resolve — a foreign
-    number drawn on a Toman axis is off by five orders of magnitude, and the
-    unit is declared precisely so it never has to be guessed.
-    """
-
-    rejected = _rejected_dates(asset.brs_symbol, since_jalali)
-    rows = [
-        row
-        for row in GoldCurrencyHistory.objects.filter(
-            symbol=asset.brs_symbol, close_price__gt=0, date__gte=since_jalali
-        )
-        .order_by("date")
-        .values("date", "close_price", "unit")
-        if row["date"] not in rejected
-    ]
-    if rows:
-        cash_rates, tether_rates = toman_rate_tables(
-            [row["unit"] for row in rows], [row["date"] for row in rows],
-        )
-        points = []
-        for row in rows:
-            # An unlabelled row on a foreign-quoted asset is a refusal, not a
-            # pass-through: `to_toman` hands an unlabelled number back
-            # unchanged, which is right for a Toman quote and catastrophic here.
-            if not row["unit"] and requires_declared_unit(asset):
-                continue
-            price = to_toman(
-                asset.brs_symbol,
-                row["close_price"],
-                row["unit"],
-                **toman_rate_kwargs(
-                    row["unit"], row["date"], cash_rates, tether_rates,
-                ),
-            )
-            if price > 0:
-                points.append({"date": row["date"], "price": float(price)})
-        if points:
-            return points, "provider daily close"
-    # Crypto and commodities have no provider history endpoint, so their only
-    # close series is MarketDailyBar -- where `daily_bar_price` is THE reader:
-    # it guards the asset class (a coin and a commodity can both be "BTC"),
-    # drops rejected days, and resolves the unit at each row's own rate.
-    bars = daily_bar_price([asset], since=since_jalali)
-    points = [
-        {"date": date, "price": float(close)} for _symbol, date, close in bars
-    ]
-    return points, "daily bar from live snapshots" if points else ""
-
-
-def _live_price_history(asset, since):
-    """One point per day from the recorded ticks, for an asset with no warehouse row.
-
-    `Price` is a two-minute tick table, so a 90-day window is ~65k rows that all
-    land on 90 x-values. The mean is taken in the database and one point comes
-    back per day, matching what `DailyPriceAverage` records nightly.
-
-    ARCHIVE-tagged rows are excluded for the same reason that rollup excludes
-    them: they are the warehouse read back through the live table, so they would
-    restate the branch above rather than add anything. Manual marks stay in --
-    for a manually valued asset they ARE the series, and nothing else has one.
-    """
-    ticks = Price.objects.filter(asset=asset, fetched_at__gte=since).exclude(
-        source="ARCHIVE"
-    )
-    if asset.key in USD_QUOTED_KEYS:
-        ticks = ticks.filter(price_unit=Price.Unit.IRT, price_unit_verified=True)
-    rows = (
-        ticks
-        .annotate(day=TruncDate("fetched_at"))
-        .values("day")
-        .annotate(avg_price=Avg(
-            "price_foreign" if asset.key in USD_QUOTED_KEYS else "price_iranian"
-        ))
-        .order_by("day")
-    )
-    return [
-        {"date": row["day"].isoformat(), "price": float(row["avg_price"])}
-        for row in rows
-    ]
-
-
-def _to_gregorian_points(points):
-    """Jalali-dated warehouse points -> ISO Gregorian, the axis the charts read.
-
-    Every date formatter in the frontend is `new Date(iso)` against an en-GB
-    locale, so a Jalali string reaches it as a year-1405 CE date: the whole
-    series renders ~621 years early. An unparseable date yields no point rather
-    than a wrong one.
-    """
-
-    out = []
-    for point in points:
-        day = jalali.to_gregorian(point["date"])
-        if day is not None:
-            out.append({"date": day.isoformat(), "price": point["price"]})
-    return out
 
 
 class PriceHistoryView(APIView):
@@ -854,20 +678,7 @@ class PriceHistoryView(APIView):
             return Response({"detail": "Unknown asset."}, status=404)
 
 
-        since = timezone.now() - timedelta(days=days)
-        since_jalali = from_gregorian(since)
-        points, source = [], ""
-        if asset.tse_symbol:
-            points, source = _tse_price_history(asset, since_jalali)
-        elif asset.brs_symbol:
-            points, source = _brs_price_history(asset, since_jalali)
-        points = _to_gregorian_points(points)
-        if not points:
-            # `source` is decided HERE and not before the branch: labelling
-            # live ticks "TSETMC daily close" is the exact lie this field
-            # exists to prevent.
-            points = _live_price_history(asset, since)
-            source = "recorded daily average" if points else ""
+        points, source = price_history(asset, timezone.now() - timedelta(days=days))
 
         # True by construction now, not inferred: the TSE branch is the only one
         # that returns a provider-verbatim Rial close, and every other branch

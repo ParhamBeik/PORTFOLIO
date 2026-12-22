@@ -85,7 +85,7 @@ def requires_declared_unit(asset) -> bool:
     """Whether an unlabelled (`unit == ""`) historical quote must be refused for `asset`.
 
     Shared across `services.valuation.resolve_asset_point_in_time_price`,
-    `services.ledger.resolve_historical_price`, and `views.valuation._brs_price_history`
+    `services.ledger.resolve_historical_price`, and `services.price_history._brs_price_history`
     so catalog-minted `brs-*` crypto rows and seeded foreign-quoted rows obey the
     same blank-unit refusal rule.
     """

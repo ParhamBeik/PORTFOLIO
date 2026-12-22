@@ -238,4 +238,4 @@ A new development machine can use either copy; pulled from GHCR, it must be tagg
 the name in `docker-compose.yml`. This version gets no more security fixes, so never
 publish its port. Moving to a maintained fork means comparing every file's checksum first.
 
-The storage baseline keeps the live PostgreSQL and MinIO data on the VPS. Backup production is paused until a new backup design is approved.
+The storage baseline keeps the live PostgreSQL and MinIO data on the VPS. A nightly encrypted dump stays on the same disk; the second copy goes to an external USB drive by hand. Both that and the restore steps are in [`docs/BACKUP-RUNBOOK.md`](docs/BACKUP-RUNBOOK.md).

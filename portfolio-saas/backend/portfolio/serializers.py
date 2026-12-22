@@ -163,10 +163,12 @@ class AccountSerializer(serializers.ModelSerializer):
         model = Account
         fields = (
             "id", "name", "broker", "goal", "holdings", "tracking_started_at",
-            "cash_balance_tomans", "ledger_complete", "created_at", "updated_at",
+            "cash_balance_tomans", "track_cash", "ledger_complete", "created_at",
+            "updated_at",
         )
         read_only_fields = (
-            "id", "tracking_started_at", "cash_balance_tomans", "ledger_complete",
+            "id", "tracking_started_at", "cash_balance_tomans", "track_cash",
+            "ledger_complete",
             "created_at", "updated_at",
         )
 
@@ -322,6 +324,8 @@ class LedgerEntrySerializer(serializers.ModelSerializer):
 
 
 class LedgerEntryPatchSerializer(serializers.Serializer):
+    # Resolved to an Asset in the view, as on every other write.
+    asset_key = serializers.SlugField(required=False)
     kind = serializers.ChoiceField(choices=LedgerEntry.Kind.choices, required=False)
     target_account_id = serializers.IntegerField(min_value=1, required=False)
     quantity = serializers.DecimalField(

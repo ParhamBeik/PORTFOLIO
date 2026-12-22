@@ -1,0 +1,131 @@
+# Proves a backup can be brought back: dump a synthetic database, encrypt it,
+# copy it to S3-style storage, download it, restore it into a throwaway database
+# and compare the key tables. Only made-up data; it holds no production secret
+# and never touches the VPS.
+#
+# Its own workflow, not a job in ci.yml: everything in ci.yml gates a deploy.
+name: Restore test
+
+on:
+  pull_request:
+    paths:
+      - "portfolio-saas/scripts/*backup*"
+      - "portfolio-saas/scripts/restore_check.sh"
+      - "portfolio-saas/backend/*/migrations/**"
+      - "portfolio-saas/docker-compose.prod.yml"
+      - ".github/workflows/restore-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      # Keep the tag in step with docker-compose.prod.yml: a dump restores only
+      # into the same TimescaleDB version.
+      postgres:
+        image: timescale/timescaledb:2.17.2-pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synthetic
+      DJANGO_DEBUG: '1'
+      ENVIRONMENT: dev
+    defaults:
+      run:
+        working-directory: portfolio-saas
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install rclone
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq rclone && rclone version | head -1
+      - name: Test the copy script's failure cases
+        run: bash scripts/test_offsite_backup.sh
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: portfolio-saas/backend/requirements*.txt
+      - run: pip install -q -r backend/requirements.txt
+      - name: Build a synthetic database with the real schema
+        working-directory: portfolio-saas/backend
+        run: |
+          createdb synthetic
+          python manage.py migrate --noinput -v 0
+          python manage.py seed_assets
+          python manage.py seed_demo
+          python manage.py shell <<'PY'
+          from django.utils import timezone
+          from accounts.models import User
+          from marketdata.models import MarketCandle, StockTransactionTick
+          from portfolio.models import Snapshot
+          user = User.objects.get(email="demopro@portfolio.local")
+          Snapshot.objects.create(user=user, total_value_tomans=123456789, day=timezone.now().date())
+          MarketCandle.objects.bulk_create([MarketCandle(symbol="TEST", timeframe="1d_adj", date_time=f"1404-05-{d:02d}", close_price=d) for d in range(1, 29)])
+          StockTransactionTick.objects.bulk_create([StockTransactionTick(symbol="TEST", date=day, time=f"10:{r // 60:02d}:{r % 60:02d}", row=r, price=1000 + r, volume=r) for day in ("1404-05-01", "1404-08-01") for r in range(1, 2001)])
+          PY
+          # One old day compressed and one not, as in production.
+          psql -v ON_ERROR_STOP=1 synthetic -c "SELECT compress_chunk(c, if_not_compressed => true) FROM show_chunks('marketdata_stocktransactiontick') c ORDER BY c LIMIT 1"
+
+      - name: Dump, encrypt and copy to S3-style storage
+        run: |
+          # A stand-in S3 server; Docker Hub no longer serves the MinIO image.
+          pipx install -q 'moto[server]==5.*'
+          moto_server -H 127.0.0.1 -p 9000 >"${RUNNER_TEMP}/s3.log" 2>&1 &
+          curl -fsS -o /dev/null --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:9000/moto-api/
+          {
+            echo "RCLONE_CONFIG_OFFSITE_TYPE=s3"
+            echo "RCLONE_CONFIG_OFFSITE_PROVIDER=Other"
+            echo "RCLONE_CONFIG_OFFSITE_ENDPOINT=http://127.0.0.1:9000"
+            echo "RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=synthetic"
+            echo "RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=synthetic-only"
+            echo "BACKUP_PASSPHRASE_FILE=${RUNNER_TEMP}/pass"
+          } >>"$GITHUB_ENV"
+          export RCLONE_CONFIG_OFFSITE_TYPE=s3 RCLONE_CONFIG_OFFSITE_PROVIDER=Other RCLONE_CONFIG_OFFSITE_ENDPOINT=http://127.0.0.1:9000 \
+            RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID=synthetic RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY=synthetic-only
+          openssl rand -hex 32 >"${RUNNER_TEMP}/pass"
+          mkdir "${RUNNER_TEMP}/backups"
+          # The nightly job's own pg_dump flags.
+          pg_dump --format=custom --compress=zstd:9 --no-owner --no-acl -d synthetic -f "${RUNNER_TEMP}/backups/daily-$(date -u +%F).dump"
+          rclone mkdir offsite:backups
+          # Cutoff 0 sends it in parts, the way a 4 GB dump travels.
+          RCLONE_S3_UPLOAD_CUTOFF=0 OFFSITE_DEST=offsite:backups/portfolio BACKUP_DIR="${RUNNER_TEMP}/backups" BACKUP_PASSPHRASE_FILE="${RUNNER_TEMP}/pass" \
+            bash scripts/offsite_backup.sh
+
+      - name: Download the copy, restore it and compare every key table
+        run: |
+          rclone copy offsite:backups/portfolio "${RUNNER_TEMP}/downloaded"
+          COMPARE_DB=synthetic bash scripts/restore_check.sh "${RUNNER_TEMP}"/downloaded/daily-*.dump.enc
+
+      - name: A wrong passphrase must fail, and leave no database behind
+        run: |
+          echo wrong >"${RUNNER_TEMP}/wrong"
+          if BACKUP_PASSPHRASE_FILE="${RUNNER_TEMP}/wrong" bash scripts/restore_check.sh "${RUNNER_TEMP}"/downloaded/daily-*.dump.enc; then
+            echo "::error::a wrong passphrase was accepted"; exit 1
+          fi
+          [ "$(psql -At postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore_check_%'")" = 0 ]
+
+      # The commands a person follows on a rented machine, word for word.
+      - name: The runbook's Docker steps work
+        run: |
+          mkdir "${RUNNER_TEMP}/work" && cd "${RUNNER_TEMP}/work"
+          cp "${RUNNER_TEMP}"/downloaded/* "${RUNNER_TEMP}/pass" "${GITHUB_WORKSPACE}/portfolio-saas/scripts/restore_check.sh" .
+          docker run -d --name restore -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+          docker exec restore apk add --no-cache bash openssl coreutils
+          sleep 10
+          docker exec -e PGHOST=/var/run/postgresql -e PGUSER=postgres -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
