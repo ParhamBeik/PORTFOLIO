@@ -20,6 +20,7 @@ import time
 import uuid
 from collections import Counter
 from datetime import timedelta
+from zoneinfo import ZoneInfo
 
 from celery import group, shared_task
 from django.conf import settings
@@ -70,7 +71,7 @@ from .models import (
 from .validation import detect_factor_ratio_actions, screen_series
 from .workflows import WorkflowOutcome
 from decimal import Decimal
-from django.db.models import Q, Sum
+from django.db.models import Max, Q, Sum
 from portfolio.models import Asset, Price
 from portfolio.services import signals as signal_math
 from portfolio.services.diagnostics import _load_index_returns
@@ -2031,6 +2032,35 @@ def run_backtest_chunk(symbols: list[str], window_days: int) -> dict:
     return {"symbols": len(symbols), "window_days": window_days, "written": written}
 
 
+#: Tehran hours in which a research pass may start: after the evening's prices
+#: are archived, before the market opens.
+_RESEARCH_HOURS = range(3, 9)
+
+
+def _research_day(job):
+    """The market day `job` still owes a pass for, or None when it is up to date.
+
+    Its input is daily closes, so a second pass over the same day recomputes the
+    same numbers: 28,360 rows had been rewritten 49.8 million times by
+    2026-12-22, holding 2.2 of the server's 4 cores around the clock.
+    """
+    from django.core.cache import cache
+    from marketdata.models import MarketCandle
+
+    if timezone.now().astimezone(ZoneInfo("Asia/Tehran")).hour not in _RESEARCH_HOURS:
+        return None
+    day = MarketCandle.objects.filter(timeframe=MarketCandle.ADJUSTED).aggregate(
+        day=Max("date_time")
+    )["day"]
+    return day if day and cache.get(f"research_pass:{job}") != day else None
+
+
+def _research_done(job, day):
+    from django.core.cache import cache
+
+    cache.set(f"research_pass:{job}", day, timeout=30 * 86400)
+
+
 @shared_task(ignore_result=True)
 def backtest_universe_sweep() -> dict:
     """Dispatch bounded walk-forward backtest chunks onto the dedicated quant queue."""
@@ -2040,6 +2070,9 @@ def backtest_universe_sweep() -> dict:
     from portfolio.services.backtester import TEST_BARS, TRAIN_BARS
     from portfolio.services.returns import daily_returns_matrix
 
+    day = _research_day("backtest")
+    if day is None:
+        return {"dispatched": 0, "reason": "up_to_date"}
     limit, depth = _queue_slots("quant", 18)
     if not limit:
         return {"dispatched": 0, "reason": "quant_queue_full", "depth": depth}
@@ -2073,13 +2106,15 @@ def backtest_universe_sweep() -> dict:
     if not pairs:
         return {"dispatched": 0, "reason": "no_pairs"}
 
-    cursor = int(cache.get("backtest_sweep:cursor") or 0) % len(pairs)
-    dispatched = 0
-    for offset in range(min(batch_limit, len(pairs))):
-        chunk_syms, win = pairs[(cursor + offset) % len(pairs)]
+    cursor_key = f"backtest_sweep:cursor:{day}"
+    cursor = int(cache.get(cursor_key) or 0)
+    batch = pairs[cursor:cursor + batch_limit]
+    for chunk_syms, win in batch:
         run_backtest_chunk.delay(chunk_syms, win)
-        dispatched += 1
-    cache.set("backtest_sweep:cursor", (cursor + dispatched) % len(pairs), timeout=86400)
+    dispatched = len(batch)
+    cache.set(cursor_key, cursor + dispatched, timeout=7 * 86400)
+    if cursor + dispatched >= len(pairs):
+        _research_done("backtest", day)
     return {"dispatched": dispatched, "total_chunks": len(pairs), "universe": len(symbols)}
 
 
@@ -2088,9 +2123,13 @@ def factor_scoring_sweep() -> dict:
     """Compute multi-horizon cross-sectional factor scores & market betas across TSE."""
     from portfolio.services.factor_scoring import run_factor_scoring_sweep
 
+    day = _research_day("factors")
+    if day is None:
+        return {"reason": "up_to_date"}
     results = {}
     for win in (365, 730, 1095):
         results[str(win)] = run_factor_scoring_sweep(window_days=win)
+    _research_done("factors", day)
     return results
 
 
@@ -2099,7 +2138,12 @@ def portfolio_frontier_correlation_sweep() -> dict:
     """Compute pairwise correlation & PC1 absorption regime metrics in Redis."""
     from portfolio.services.factor_scoring import run_correlation_regime_sweep
 
-    return run_correlation_regime_sweep(top_n=80, window_days=365)
+    day = _research_day("correlation")
+    if day is None:
+        return {"reason": "up_to_date"}
+    result = run_correlation_regime_sweep(top_n=80, window_days=365)
+    _research_done("correlation", day)
+    return result
 
 
 @shared_task(ignore_result=True)
