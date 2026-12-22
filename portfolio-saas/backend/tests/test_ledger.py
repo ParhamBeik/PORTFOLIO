@@ -4018,6 +4018,7 @@ def test_a_trade_is_a_flow_only_where_cash_is_not_tracked(
     expected = 0 if tracks_cash else -180_000_000
     assert Decimal(_chart(client, ledger_account)[1]["net_flows"]) == expected
     # The price never moved, so neither account gained or lost anything.
+    ledger_account.refresh_from_db()
     result = account_performance(ledger_account)
     assert result["performance_available"] is True, result
     assert result["external_flow_count"] == (0 if tracks_cash else 2)
