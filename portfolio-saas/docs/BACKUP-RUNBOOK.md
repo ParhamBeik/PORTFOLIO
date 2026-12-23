@@ -123,9 +123,9 @@ succeeded for 48 hours.
 
 | Question | Answer on 23 December 2026 |
 | --- | --- |
-| Does the restore method work? | Yes, on made-up data only. GitHub runs it (`restore-test.yml`). |
+| Does the restore method work? | Yes. GitHub runs the whole chain on made-up data (`restore-test.yml`). |
 | Is the newest real backup whole? | Yes. It was read on the server from start to end in 3 min 8 s: 39.9 GB unpacked. The member tables that were counted had as many rows as the live ones. |
-| Has a real backup been restored? | **In part, yes.** The rehearsal below passed on the server on 23 December, 10:02 to 10:09 UTC. It read 5,106 tables and 39,785,362 rows in 164 s, then restored 604 MB in 166 s. All 58 restored tables match. The other 5,015 market-data tables were read but not loaded. Still open: a full restore, a restore of Bama's backup, and a copy outside the server. |
+| Has a real backup been restored? | **In part, yes.** The rehearsal below passed on the server on 23 December, 10:02 to 10:09 UTC. It read 5,106 tables and 39,785,362 rows in 164 s, then restored 604 MB in 166 s. All 58 restored tables match. 5,015 market-data tables were read but not loaded. Still open: a full restore, a restore of Bama's backup, and a copy outside the server. |
 | How long does a full restore take? | Not measured. A guess is 30 to 60 minutes, plus copying the file to the new machine. |
 
 The nightly job used to read only the dump's table of contents, which sits at the
