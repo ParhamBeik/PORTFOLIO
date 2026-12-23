@@ -11,6 +11,7 @@ on:
       - "portfolio-saas/scripts/deploy.sh"
       - "portfolio-saas/scripts/release_probe.py"
       - "portfolio-saas/scripts/test_release_gap.sh"
+      - "portfolio-saas/scripts/test_nginx_reload.sh"
       - "portfolio-saas/docker-compose.prod.yml"
       - "portfolio-saas/frontend/nginx.conf"
       - "portfolio-saas/frontend/Dockerfile.prod"
@@ -39,5 +40,7 @@ jobs:
           docker build -q -t test-backend:a backend &
           docker build -q -t test-frontend:a -f frontend/Dockerfile.prod frontend
           wait $!
+      - name: Reload nginx again and again while visitors keep asking
+        run: bash portfolio-saas/scripts/test_nginx_reload.sh
       - name: Release while visitors keep asking
         run: bash portfolio-saas/scripts/test_release_gap.sh
