@@ -30,6 +30,8 @@ fi
 # Always a fresh name, so an existing database can never be the target.
 db="restore_check_$(date +%s)_$$"
 q() { psql -X -At -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
+[[ "$(q postgres "SELECT 1 FROM pg_roles WHERE rolname = 'portfolio'")" == 1 ]] \
+  || fail "the user \"portfolio\" is missing on this server; a dump names it as the owner of TimescaleDB's jobs"
 trap 'dropdb --if-exists --force "${db}" >/dev/null 2>&1 || echo "note: could not drop ${db}" >&2' EXIT
 createdb -T template0 "${db}"
 

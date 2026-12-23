@@ -44,13 +44,15 @@ backup_one() {
     mv -f "${partial}" "${dest}"
   fi
 
-  local toc tables
-  toc="$({ openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 -pass "file:${pass_file}" -in "${dest}" 2>/dev/null || true; } \
-    | docker exec -i "${container}" pg_restore --list)"
-  tables="$(grep -c 'TABLE DATA' <<<"${toc}" || true)"
-  if (( tables < min_tables )); then
+  # Read the whole file back, not only its table of contents: that sits at the
+  # start, so half a file used to pass. Counts the tables whose rows came out.
+  # About 3 minutes for Portfolio (measured 2026-12-23: 3.96 GB, 39.9 GB unpacked).
+  local tables
+  if ! tables="$(nice -n 19 openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 -pass "file:${pass_file}" -in "${dest}" \
+      | docker exec -i "${container}" nice -n 19 pg_restore -f - \
+      | LC_ALL=C nice -n 19 grep -c '^COPY .* FROM stdin;$')" || (( tables < min_tables )); then
     mv -f "${dest}" "${dest}.rejected"
-    echo "${TS_UTC} ${app} FAILED verification: tables=${tables} < ${min_tables}" >&2
+    echo "${TS_UTC} ${app} FAILED verification: ${tables:-0} readable tables, at least ${min_tables} expected" >&2
     return 1
   fi
 
