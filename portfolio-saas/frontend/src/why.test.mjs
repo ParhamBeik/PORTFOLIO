@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { adjustedNote, besideNote, sessionNotes, verdict } from "./pages/home/why.js";
 
 const t = (text, vars = {}) => text.replace(/\{(\w+)\}/g, (_, k) => vars[k]);
-const plain = (text) => text?.replace(/[\u2066-\u2069]/g, "");
+const plain = (text) => text && text.replace(/[\u2066-\u2069]/g, "");
 const say = (effect, causes, moved = true) => plain(verdict({ effect, causes }, moved, (key) => key, t));
 const cause = (name, effect, change, keys = ["a", "b"]) => ({ class: name, effect, change, keys });
 
