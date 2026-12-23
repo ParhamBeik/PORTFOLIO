@@ -17,6 +17,6 @@ application = get_asgi_application()
 from django.urls import get_resolver  # noqa: E402
 
 get_resolver().url_patterns
+import sklearn.covariance  # noqa: E402, F401
 import cvxpy  # noqa: E402, F401
 import pypfopt  # noqa: E402, F401
-import sklearn.covariance  # noqa: E402, F401
