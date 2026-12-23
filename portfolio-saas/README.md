@@ -278,6 +278,7 @@ services.
 | POST | `/api/accounts/<id>/trades/` | JWT | buy / sell |
 | GET | `/api/accounts/<id>/performance/?basis=` | JWT | TWR / XIRR / cost basis |
 | GET | `/api/valuation/` | JWT | live net worth across accounts |
+| GET | `/api/valuation/changes/` | JWT | change and Toman effect of every holding over the last session, 30, 90 and 365 days, with 28 trend points; `?account=` |
 | GET | `/api/snapshots/?days=` | JWT | net-worth history (for charts) |
 | GET/POST | `/api/alerts/` | JWT | list / set a price or filing alert |
 | PATCH/DELETE | `/api/alerts/<id>/` | JWT | pause or resume / delete an alert |

@@ -63,6 +63,7 @@ from .views.valuation import (
     AccountDataQualityView,
     AccountPerformanceView,
     AccountValuationView,
+    HoldingChangesView,
     LatestPricesView,
     PerformanceView,
     PriceHistoryView,
@@ -124,6 +125,7 @@ urlpatterns = [
     path("accounts/<int:account_id>/valuation/", AccountValuationView.as_view(),
          name="account-valuation"),
     path("valuation/", ValuationView.as_view(), name="valuation"),
+    path("valuation/changes/", HoldingChangesView.as_view(), name="valuation-changes"),
     path("snapshots/", SnapshotListView.as_view(), name="snapshot-list"),
     # Live prices (FREE)
     path("prices/latest/", LatestPricesView.as_view(), name="prices-latest"),
