@@ -35,7 +35,7 @@ for v in "$@"; do
   sleep 60; mem "idle, a minute after start"
   docker cp "$here/load.py" "$("${dc[@]}" ps -q backend):/tmp/load.py" >/dev/null
   "${dc[@]}" exec -T backend python /tmp/load.py
-  mem "after 280 page requests"
+  mem "after 210 page requests"
   "${dc[@]}" exec -T backend python -c "
 from config import celery_app as a
 for t in ('portfolio.tasks.run_best_overall_snapshots','portfolio.tasks.sweep_my_optimal_snapshots'): a.send_task(t)

@@ -10,7 +10,7 @@ def ask(path,data=None,token=None):
     except urllib.error.HTTPError as e: s,b=e.code,b""
     return path.split("?")[0],s,time.perf_counter()-t,b
 tok=json.loads(ask("auth/login/",{"email":"demopro@portfolio.local","password":"demopro12345"})[3])["access"]
-P=["valuation/","snapshots/","prices/latest/","performance/","analytics/","optimization/","optimization/my-optimal/","assets/returns/","health/ready/"]
+P=["valuation/","snapshots/","prices/latest/","analytics/","optimization/my-optimal/","assets/returns/","health/ready/"]
 first=[ask(p,token=tok) for p in P]
 print("first visit ms:",{p:(s,round(t*1000)) for p,s,t,_ in first})
 with ThreadPoolExecutor(4) as x: res=list(x.map(lambda p:ask(p,token=tok),P*30))

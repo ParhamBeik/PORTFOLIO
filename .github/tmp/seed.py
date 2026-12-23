@@ -10,3 +10,7 @@ for a in Asset.objects.filter(is_active=True).exclude(brs_symbol="").exclude(brs
         p*=1+random.gauss(.0008,.012)
         rows.append(GoldCurrencyHistory(symbol=a.brs_symbol,date=jdatetime.date.fromgregorian(date=day).strftime("%Y-%m-%d"),open_price=p,high_price=p*1.01,low_price=p*.99,close_price=p))
 GoldCurrencyHistory.objects.bulk_create(rows, ignore_conflicts=True); print("history rows",len(rows))
+from accounts.models import User
+f=next(f.name for f in User._meta.fields if "confirm" in f.name)
+from django.utils import timezone as tz
+User.objects.update(**{f: tz.now() if "At" in type(User._meta.get_field(f)).__name__ or "Date" in type(User._meta.get_field(f)).__name__ else True}); print("confirmed via", f)
