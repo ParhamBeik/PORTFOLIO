@@ -318,8 +318,8 @@ def _candles(daily_rows, factors=None) -> list[dict]:
     """Traded days as candles, closing on the LAST TRADE (`pDrCotVal`).
 
     `pClosing` is the exchange's volume-weighted official close. Every candle
-    stored before the direct lane closes on the last trade, so using the other
-    one here made the series change its closing rule on 2026-12-10.
+    from the supplier closes on the last trade, so using the other
+    one here changed the closing rule for the days fetched 2026-12-10 to 12-15.
     """
     candles = []
     for rec in daily_rows or []:
@@ -346,7 +346,8 @@ def adapt_candles_unadjusted(daily_rows: list[dict]) -> dict:
     return {"candle_daily": _candles(daily_rows)}
 
 
-def build_adjusted_candles(daily_rows: list[dict], *, known_days=(), secondary_line=False) -> dict:
+def build_adjusted_candles(daily_rows: list[dict], *, symbol="", known_days=(), find_hidden=None,
+                           secondary_line=False) -> dict:
     """Adjusted candles from the exchange's own reference prices.
 
     See `marketdata.adjustment` for the rule. Volume stays as traded: an
@@ -356,15 +357,20 @@ def build_adjusted_candles(daily_rows: list[dict], *, known_days=(), secondary_l
     Days before `REFERENCE_RELIABLE_FROM` are left out: the reference price misses
     capital raises there, and no adjusted price is better than a false halving.
     The raw days are stored either way. `known_days` are `adjustment.stored_days`,
-    used only for days this download left out.
+    used only for days this download left out. `find_hidden` is
+    `adjustment.hidden_steps`; a step it returns is reported and not applied,
+    so a day nobody holds cannot turn a market move into a dividend.
     """
     days = {day: (close, reference) for day, close, reference in known_days}
     for rec in daily_rows or []:
         if rec.get("pClosing") and (day := _deven_to_jalali(rec.get("dEven"))):
             days[day] = (rec["pClosing"], rec.get("priceYesterday"))
-    factors = {} if secondary_line else adjustment_factors(
-        (day, *prices) for day, prices in days.items()
-    )
+    history = [(day, *prices) for day, prices in days.items()]
+    hidden = find_hidden(history) if find_hidden and not secondary_line else []
+    for before, after in hidden:
+        logger.warning("%s: no adjustment applied, a session is missing between %s and %s",
+                       symbol, before, after)
+    factors = {} if secondary_line else adjustment_factors(history, hidden)
     candles = _candles(daily_rows, factors)
     if not secondary_line:
         candles = [row for row in candles if row["date"] >= REFERENCE_RELIABLE_FROM]

@@ -501,7 +501,9 @@ def _fetch_and_ingest(state):
 
             payload = tsetmc_direct.build_adjusted_candles(
                 _tsetmc_daily_rows(ins_code),
+                symbol=symbol,
                 known_days=adjustment.stored_days(symbol),
+                find_hidden=adjustment.hidden_steps,
                 secondary_line=is_secondary_line(symbol),
             )
         else:

@@ -18,12 +18,16 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Max
 
+from .calendars import sessions_between
 from .integrity import is_secondary_line
 from .models import DailyStockHistory, MarketCandle
 
 #: Before this day the exchange often left `py` untouched after a capital raise,
 #: so stored rows keep their own shape there and only move as one block.
 REFERENCE_RELIABLE_FROM = "1395-01-01"
+
+#: The reference the exchange gives a share on its first day under a new listing.
+NOMINAL_REFERENCE = 1000
 
 FIELDS = ("open_price", "high_price", "low_price", "close_price", "volume")
 
@@ -32,21 +36,47 @@ class IncompleteHistory(Exception):
     """The raw history cannot yet say where this symbol's adjustments fall."""
 
 
-def adjustment_factors(days) -> dict:
+def _is_step(close, reference) -> bool:
+    return reference > 0 and abs(reference / close - 1) > 0.001
+
+
+def adjustment_factors(days, hidden=()) -> dict:
     """`{day: factor}` from `(day, official_close, reference_price)` rows.
 
     Multiply a day's raw price by its factor to express it in today's terms.
     Pass EVERY day held, untraded ones too: a skipped day would make an ordinary
-    move look like an adjustment.
+    move look like an adjustment. Steps listed in `hidden` (`hidden_steps`) are
+    not applied.
     """
     ordered = sorted((d, float(pc), float(py or 0)) for d, pc, py in days if pc and pc > 0)
     factors, factor = {}, 1.0
     for index in range(len(ordered) - 1, -1, -1):
-        day, _close, reference = ordered[index]
+        day, close, reference = ordered[index]
         factors[day] = factor
-        if index and reference > 0:
-            factor *= reference / ordered[index - 1][1]
+        if not index or reference <= 0:
+            continue
+        before, previous = ordered[index - 1][:2]
+        # A share moved to a new listing opens there from a nominal 1,000 while
+        # its price carries on: 18,820 -> 1,000 -> 18,928 is not a 95% dividend.
+        nominal = reference == NOMINAL_REFERENCE and abs(close / previous - 1) < 0.5
+        if not (nominal or (before, day) in hidden):
+            factor *= reference / previous
     return factors
+
+
+def hidden_steps(days) -> list:
+    """`[(before, after)]` where the reference moved across a missing session.
+
+    With a session missing, an ordinary move on the lost day and a real dividend
+    look the same. 7 of 8,447 steps on main lines from 1395 to 1405-10-01.
+    """
+    ordered = sorted((d, float(pc), float(py or 0)) for d, pc, py in days if pc and pc > 0)
+    return [
+        (before, after)
+        for (before, close, _), (after, _, reference) in zip(ordered, ordered[1:])
+        if after >= REFERENCE_RELIABLE_FROM and _is_step(close, reference)
+        and sessions_between(before, after, market="tse") > 1
+    ]
 
 
 def stored_days(symbol) -> list:
@@ -56,26 +86,6 @@ def stored_days(symbol) -> list:
     out 1402-01-07, sent hours earlier, and a 3% market move became an event.
     """
     return list(DailyStockHistory.objects.filter(symbol=symbol).values_list("date", "pc", "py"))
-
-
-def _hidden_step(history):
-    """First `(before, after)` pair whose reference step spans a missing session.
-
-    With a session missing, an ordinary move on the lost day and a real dividend
-    look the same, and guessing would rescale every older row.
-    """
-    days = sorted(day for day, row in history.items() if row[4] and row[4] > 0)
-    for before, after in zip(days, days[1:]):
-        close, reference = float(history[before][4]), float(history[after][5] or 0)
-        if after < REFERENCE_RELIABLE_FROM or reference <= 0:
-            continue
-        if abs(reference / close - 1) <= 0.001:
-            continue
-        if MarketCandle.objects.filter(
-            timeframe=MarketCandle.UNADJUSTED, date_time__gt=before, date_time__lt=after,
-        ).exists():
-            return before, after
-    return None
 
 
 def _differs(stored, wanted) -> bool:
@@ -109,8 +119,9 @@ def stale_candles(symbol, timeframe=MarketCandle.ADJUSTED) -> list:
             # The two lanes land separately. Without the newest day's reference
             # price we would put its neighbours back on the old base.
             raise IncompleteHistory(f"raw history ends before {newest[:10]}")
-        if hole := _hidden_step(history):
-            raise IncompleteHistory("a session is missing between {} and {}".format(*hole))
+        holes = hidden_steps((day, row[4], row[5]) for day, row in history.items())
+        if holes:
+            raise IncompleteHistory("a session is missing between {} and {}".format(*holes[0]))
     factors = (
         adjustment_factors((day, row[4], row[5]) for day, row in history.items())
         if adjusted else {}

@@ -77,6 +77,23 @@ def test_a_day_the_download_left_out_is_filled_from_what_we_hold():
     assert [c["close"] for c in candles["candle_daily_adjusted"]] == [1000, 1060]
 
 
+def test_a_day_nobody_holds_is_reported_and_not_applied(caplog):
+    rows = [exchange_row(20261206, 1000, 1000, 1000), exchange_row(20261208, 1060, 1060, 1050)]
+    candles = tsetmc_direct.build_adjusted_candles(
+        rows, symbol="نمونه", find_hidden=lambda days: [("1405-09-15", "1405-09-17")])
+    assert [c["close"] for c in candles["candle_daily_adjusted"]] == [1000, 1060]
+    assert "نمونه" in caplog.text and "1405-09-17" in caplog.text
+
+
+def test_the_nominal_reference_of_a_new_listing_is_not_an_adjustment():
+    # کیمازی, 1405-06-31: moved to a new listing, still trading near 19,000.
+    moved = [("1405-06-30", 18820, 18820), ("1405-06-31", 18928, 1000)]
+    assert adjustment.adjustment_factors(moved) == {"1405-06-30": 1, "1405-06-31": 1}
+    # A fund split that really lands on 1,000 still counts.
+    split = [("1405-06-30", 10000, 10000), ("1405-06-31", 1010, 1000)]
+    assert adjustment.adjustment_factors(split)["1405-06-30"] == pytest.approx(0.1)
+
+
 def test_a_block_line_keeps_raw_prices():
     candles = tsetmc_direct.build_adjusted_candles(DIVIDEND, secondary_line=True)
     assert [c["close"] for c in candles["candle_daily_adjusted"]] == [990, 1010, 808, 820]
@@ -127,7 +144,7 @@ def test_a_missing_raw_day_is_reported_and_never_read_as_an_adjustment():
     store("نمونه", rows, [1000, 1060])
     # Another share traded on the day between: the market was open.
     MarketCandle.objects.create(
-        symbol="دیگر", timeframe="1d_unadj", date_time="1405-09-16", close_price=5)
+        symbol="دیگر", timeframe="1d_adj", date_time="1405-09-16", close_price=5)
     out = StringIO()
     call_command("rebuild_adjusted_candles", "--symbol", "نمونه", stdout=out)
     assert "1405-09-15 and 1405-09-17" in out.getvalue()
