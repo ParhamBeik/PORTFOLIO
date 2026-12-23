@@ -29,7 +29,7 @@ from marketdata.calendars import (
     sessions_between,
 )
 from marketdata.jalali import from_gregorian, tehran_day, to_gregorian
-from marketdata.models import GoldCurrencyHistory
+from marketdata.models import CorporateAction, GoldCurrencyHistory
 from marketdata.provenance import (
     PRICE_SERIES_ENDPOINTS,
     daily_bar_price,
@@ -37,6 +37,7 @@ from marketdata.provenance import (
     toman_rate_tables,
 )
 from portfolio.models import (
+    Alert,
     Asset,
     Holding,
     Liability,
@@ -46,6 +47,7 @@ from portfolio.models import (
     positive_price_q,
 )
 
+from .alerts import recent_filings
 from .valuation import (
     MAX_FORWARD_FILL_SESSIONS,
     _brs_close_toman,
@@ -210,12 +212,15 @@ def _iso(jalali_day):
     return day.isoformat() if day else None
 
 
-def asset_changes(assets, prices=None) -> dict:
+def asset_changes(assets, prices=None, beside=()) -> dict:
     """`{key: {"session", "trend", "changes": {period: {...}}}}` for market assets.
 
+    `beside` are measured in the same reads but are no evidence for the others:
+    naming the gold price next to a coin must not change what the coin did.
     The number of queries does not depend on how many assets are passed.
     """
-    assets = [a for a in {a.pk: a for a in assets}.values() if not a.is_house]
+    asked = {a.pk: a for a in assets}
+    assets = [a for a in {**{a.pk: a for a in beside}, **asked}.values() if not a.is_house]
     prices = prices if prices is not None else get_latest_prices()
     today_date = tehran_day()
     today = from_gregorian(today_date)
@@ -240,7 +245,7 @@ def asset_changes(assets, prices=None) -> dict:
     # newest one did not trade in it.
     traded = {market: set(days) for market, days in sessions.full.items()}
     for asset in assets:
-        if now[asset.key][0]:
+        if now[asset.key][0] and asset.pk in asked:
             traded[market_for_asset(asset)].add(now[asset.key][0])
 
     out = {}
@@ -312,12 +317,110 @@ def _whole(value: Decimal) -> int:
     return int(value.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-def holding_changes(user, account=None) -> dict:
+def _measured_against(asset):
+    """The stored price that carries part of this asset's move, or None.
+
+    A coin is gold and an 18k gram is gold priced in dollars. Nothing else here
+    has a price of ours that is part of its own.
+    """
+    if asset.brs_symbol.startswith("IR_COIN_"):
+        return "gold_18k_gram"
+    return "usd_cash" if asset.key == "gold_18k_gram" else None
+
+
+def _beside(asset, value, measured) -> dict:
+    """`{period: {"key", "change", "effect"}}`: what the price it is measured
+    against did between the very same two sessions, and what that move alone
+    would have done to this holding. Left out when the days differ."""
+    key = _measured_against(asset)
+    mine, other = measured[asset.key], measured.get(key)
+    if value is None or other is None or mine["session"] != other["session"]:
+        return {}
+    out = {}
+    for period, row in mine["changes"].items():
+        change, theirs = row["change"], other["changes"][period]
+        if change is None or theirs["change"] is None or row["since"] != theirs["since"]:
+            continue
+        out[period] = {
+            "key": key,
+            "change": float(theirs["change"]),
+            "effect": _whole(value / (1 + change) * theirs["change"]),
+        }
+    return out
+
+
+def _causes(items, classes, period) -> list[dict]:
+    """The period's effect by asset type, largest first. It adds up to the total."""
+    groups = {}
+    for item in items:
+        effect = item["effects"][period]
+        if effect is None:
+            continue
+        group = groups.setdefault(classes[item["key"]], {"effect": 0, "before": 0, "keys": set()})
+        group["effect"] += effect
+        group["before"] += item["value"] - effect
+        group["keys"].add(item["key"])
+    return sorted(
+        ({
+            "class": name,
+            "effect": group["effect"],
+            "change": group["effect"] / group["before"] if group["before"] > 0 else None,
+            "keys": sorted(group["keys"]),
+        } for name, group in groups.items()),
+        key=lambda row: (-abs(row["effect"]), row["class"]),
+    )
+
+
+def _companies(user, holdings) -> dict:
+    """`{asset key: {...}}` for each listed share held: its filings of the last
+    week, newest first, the days the exchange lowered its price for a dividend or
+    a capital increase, and whether an alert already tells this person.
+
+    `CorporateAction.kind` is not passed on: it is read from the nearest filing
+    and calls some capital increases a dividend. The day is what is proven.
+    """
+    symbols = {h.asset.tse_symbol: h.asset.key for h in holdings
+               if h.asset.tse_symbol and h.quantity_atomic > 0}
+    if not symbols:
+        return {}
+    today = tehran_day()
+    filings = recent_filings(symbols, fields=("title", "link"))
+    adjusted = {}
+    for symbol, day in CorporateAction.objects.filter(
+        symbol__in=symbols, factor__gt=1,
+        date__gte=from_gregorian(today - timedelta(days=_LOOKBACK_DAYS)),
+    ).order_by("date").values_list("symbol", "date"):
+        adjusted.setdefault(symbol, []).append(_iso(day))
+    # A blank symbol is the alert for every company held or watched.
+    told = set(Alert.objects.filter(
+        user=user, kind=Alert.Kind.FILING, is_active=True).values_list("symbol", flat=True))
+    yesterday = (today - timedelta(days=1)).isoformat()
+    return {
+        key: {
+            "filings": [
+                {
+                    "id": f["id"], "title": f["title"], "link": f["link"],
+                    "date": _iso(f["date_publish"]), "time": f["time_publish"][:5],
+                    "new": _iso(f["date_publish"]) >= yesterday,
+                }
+                for f in sorted(filings.get(symbol, ()), key=lambda f: f["published"], reverse=True)
+            ],
+            "adjusted_on": adjusted.get(symbol, []),
+            "alerted": "" in told or symbol in told,
+        }
+        for symbol, key in symbols.items()
+    }
+
+
+def holding_changes(user, account=None, *, explain=False) -> dict:
     """The change and the Toman effect of every counted holding, per period.
 
     The effect is `value - value / (1 + change)`: what prices did to the amount
     held NOW. Buying more changes both terms alike, so it never reads as a gain,
     and neither does money paid in. Toman only, whatever basis a page shows.
+
+    `explain` adds what stands beside a move: its causes by asset type, the gold
+    or dollar price a holding is measured against, and the companies' filings.
     """
     accounts = [account] if account is not None else list(user.accounts.all())
     # Same visibility rule as `value_account`: a switched-off holding counts in
@@ -330,7 +433,13 @@ def holding_changes(user, account=None) -> dict:
         if (debt.account_id, debt.asset_id) not in hidden
     ]
     prices = get_latest_prices()
-    assets = asset_changes([h.asset for h in holdings], prices)
+    held = {h.asset.key: h.asset for h in holdings}
+    against = {_measured_against(a) for a in held.values()} - {None} if explain else ()
+    measured = asset_changes(
+        held.values(), prices,
+        beside=Asset.objects.filter(key__in=against, is_active=True) if against else (),
+    )
+    assets = {key: row for key, row in measured.items() if key in held}
 
     items, total = [], Decimal("0")
     for holding in holdings:
@@ -356,6 +465,8 @@ def holding_changes(user, account=None) -> dict:
             "value": _whole(value) if value is not None else None,
             "effects": effects,
         })
+        if explain:
+            items[-1]["beside"] = {} if asset.is_house else _beside(asset, value, measured)
     total += sum((a.cash_balance_tomans or Decimal("0") for a in accounts), Decimal("0"))
     total -= sum((d.outstanding_tomans() for d in debts), Decimal("0"))
 
@@ -379,7 +490,11 @@ def holding_changes(user, account=None) -> dict:
                 if i["effects"][period] is None and i["key"] not in is_typed
             }),
         }
+        if explain:
+            classes = {key: asset.asset_class for key, asset in held.items()}
+            totals[period]["causes"] = _causes(items, classes, period)
     return {
+        **({"companies": _companies(user, holdings)} if explain else {}),
         "basis": "nominal_toman",
         "computed_at": timezone.now().isoformat(),
         "total": _whole(total),

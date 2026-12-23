@@ -554,6 +554,7 @@ export default function Dashboard({ user }) {
       basis: v.basis || "nominal_toman",
       markets: v.markets,
       totals: changes?.totals,
+      today: changes?.trend_dates?.at(-1),
       rows: holdingRows(v, changes, activeId),
     },
     [v, changes, activeId],

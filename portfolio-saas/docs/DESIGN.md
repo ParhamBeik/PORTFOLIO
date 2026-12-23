@@ -7,7 +7,7 @@ signed-in main page (Home) first; every later page follows it.
 The approved drawing is a [private page](https://claude.ai/artifact/1SoujWXaC3iwckUoz2Eroj)
 that Parham can open. A builder does not need it: every size, colour and rule is written
 here. Its numbers are made up. **Built:** Home, the worth bar, the colours, the type and the
-shared cards. Not built: the Bitcoin line, loan due dates, filings and price targets
+shared cards. Not built: the Bitcoin line, loan due dates and price targets
 (section 7), and the redesign of the other pages (section 12).
 
 **The idea in one line:** a calm, professional overview with clearly separated cards, where
@@ -191,10 +191,22 @@ beside money split, holdings, performance and cost.
   Beside it, "What changed the total?" (چه چیزی کل را تغییر داد؟): the six largest effects,
   one line for the others, and the sum, with bars going left for a fall and right for a
   rise.
+- **The card opens with one sentence:** how much, and which asset types pushed it that way,
+  such as "Down 1.3M Toman, mostly because your gold fell 0.4%". One type is named when it
+  made two thirds of the push, otherwise the two largest. A second short sentence names the
+  largest one on the other side when it took back a tenth or more.
+- **Closed market:** under Today, a market whose newest price is from an earlier day says so,
+  with the date.
+- **Under a line,** only what stored data proves: what gold did for a coin (the dollar for
+  18k gold) between the very same two sessions; that the exchange lowered a share's price for
+  a dividend or a capital increase, which the change already allows for; and the share's
+  newest filing of the week, the others folded. Say "filed on the same day", never that a
+  filing caused a move. Do not name which kind of price cut it was: the stored kind is a guess.
 - **Periods:** Today, 1 month, 3 months, 1 year (no All). Opens on Today.
 - **House:** off at first, because it would cover the map. A checkbox adds it.
 - **API:** `items` of `GET /api/valuation/` give name, type and value;
-  `GET /api/valuation/changes/` gives the change and the effect of each holding.
+  `GET /api/valuation/changes/` gives the change and the effect of each holding,
+  `totals.*.causes`, `holdings[].beside` and `companies`.
 - **Effect of a holding:** `value now - value now / (1 + change)`. It is the effect of prices
   on what you hold now, so buying more does not count as a gain. For Today, the sum has to
   equal the amount in the worth bar.
@@ -210,10 +222,10 @@ beside money split, holdings, performance and cost.
 | Property price is old | `items` with `is_house` and `quality_status` "stale" (over 90 days) | nothing |
 | Holding without a price | `excluded` in the valuation | nothing |
 | Loan payment due | `liabilities` give the monthly amount | the next due date (5) |
-| New company filing | the company page, one symbol at a time | a list for your holdings (6) |
+| New company filing | `companies` in the changes answer: filed today or yesterday, no alert of yours covers it, at most three | nothing |
 | Price target passed | none | the whole feature (7) |
 
-Ship the first three. Never show an item the server cannot prove.
+Not shipped: loan payment due and price target. Never show an item the server cannot prove.
 
 ### 6.4 Where your money is · پولتان کجاست
 
@@ -249,7 +261,7 @@ Do not delete these without Parham's word.
 
 ## 7. What the server has to add
 
-Done: 0, 1, 3 and 4. Open: 2, 5, 6 and 7.
+Done: 0, 1, 3, 4 and 6. Open: 2, 5 and 7.
 
 | # | Gap | Detail |
 |---|---|---|
@@ -259,7 +271,7 @@ Done: 0, 1, 3 and 4. Open: 2, 5, 6 and 7.
 | 3 | "Today" comparison | Allowed windows are 30, 90, 180, 365 and all. Today needs last close to live price, for you and for each line. |
 | 4 | Change per holding | For each holding: change over a day, 30, 90 and 365 days, and about 28 trend points, in one answer. The map, the effects list, the holdings table and the bar's Today all read it, so they cannot disagree. |
 | 5 | Loan due date | Work it out on the server from the loan's start day, in Persian months, as `installments_paid` does. |
-| 6 | Filings for your holdings | One list of new filings for the shares you hold. |
+| 6 | Filings for your holdings | `companies` in `GET /api/valuation/changes/`: the last week of filings for each share you hold. |
 | 7 | Price targets | Needs a new table and a rule for when it fires. A separate project; ask Parham first. |
 
 **Rules for 3 and 4,** or the numbers will be wrong:
