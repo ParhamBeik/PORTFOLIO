@@ -119,6 +119,36 @@ The storage company only ever holds an encrypted file.
 After the first good run, the hourly server check sends an alert when no copy has
 succeeded for 48 hours.
 
+## What has been shown to work
+
+| Question | Answer on 23 December 2026 |
+| --- | --- |
+| Does the restore method work? | Yes, on made-up data only. GitHub runs it (`restore-test.yml`). |
+| Is the newest real backup whole? | Yes. It was read on the server from start to end in 3 min 8 s: 39.9 GB unpacked. The member tables that were counted had as many rows as the live ones. |
+| Has a real backup been restored? | **Not yet, not even in part.** The rehearsal below does the part that fits on the server. |
+| How long does a full restore take? | Not measured. A guess is 30 to 60 minutes, plus copying the file to the new machine. |
+
+The nightly job used to read only the dump's table of contents, which sits at the
+start. Given only the first half of the real 23 December file, that check still listed
+all 5,106 tables and would have passed it. `ops/host/vps-backup.sh` now reads every row
+before it keeps the file. That takes effect once the new copy is installed on the
+server ([`ops/host/README.md`](../ops/host/README.md), Install).
+
+## Rehearsal on the server (part of a real dump)
+
+`scripts/rehearse_restore.sh` restores a real dump into a throwaway database with
+no network, then deletes it. Everything members typed in is loaded and counted. The
+largest market-data tables are read but not loaded, because the disk has no room.
+It never touches the live database. Expect about 10 minutes and under 3 GB of disk
+(estimates). It refuses to start above 81% disk or under 1,400 MB of free memory.
+
+Run it outside market hours and not between 03:15 and 04:30 UTC. It must end with
+`restore rehearsal passed`:
+
+```bash
+ssh vps 'BACKUP_PASSPHRASE_FILE=/root/.portfolio_backup_passphrase bash -s -- $(ls -t /var/backups/portfolio/daily-*.dump.enc | head -1)' < portfolio-saas/scripts/rehearse_restore.sh
+```
+
 ## Restore test on a real dump
 
 GitHub runs this whole chain on made-up data (`restore-test.yml`). Never upload a
@@ -128,10 +158,11 @@ memory and 60 GB of disk, install Docker, and delete the machine afterwards.
 
 1. Copy to it: `restore_check.sh`, the newest `.dump.enc`, its `.sha256`, and the
    passphrase in a file named `pass`. Put all four in one empty folder.
-2. In that folder, start a database with production's exact version:
+2. In that folder, start a database with production's exact version and user name
+   (a dump does not load without the user `portfolio`):
 
    ```bash
-   docker run -d --name restore -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+   docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
    ```
 
 3. Run the check inside it (the image needs three small tools first):
@@ -141,7 +172,7 @@ memory and 60 GB of disk, install Docker, and delete the machine afterwards.
    ```
 
    ```bash
-   docker exec -e PGHOST=/var/run/postgresql -e PGUSER=postgres -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
+   docker exec -e PGHOST=/var/run/postgresql -e PGUSER=portfolio -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
    ```
 
 It must end with `restore check passed`. Repeat after a TimescaleDB upgrade, and
@@ -153,7 +184,7 @@ On a new server, start only the `db` service, then use the same order as
 `restore_check.sh`, but into the real database name:
 
 1. Create an empty database and run `CREATE EXTENSION timescaledb`. The version
-   must match the old server's.
+   must match the old server's, and the database user must be `portfolio`.
 2. `SELECT timescaledb_pre_restore();`
 3. Decrypt and restore:
 

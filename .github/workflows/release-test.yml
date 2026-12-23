@@ -1,0 +1,41 @@
+# Runs real releases with scripts/deploy.sh on a throwaway GitHub machine while
+# pretend visitors keep asking, and fails if they notice. Made-up data only; it
+# never touches the VPS.
+#
+# Its own workflow, not a job in ci.yml: everything in ci.yml gates a deploy.
+name: Release test
+
+on:
+  pull_request:
+    paths:
+      - "portfolio-saas/scripts/deploy.sh"
+      - "portfolio-saas/scripts/release_probe.py"
+      - "portfolio-saas/scripts/test_release_gap.sh"
+      - "portfolio-saas/docker-compose.prod.yml"
+      - "portfolio-saas/frontend/nginx.conf"
+      - "portfolio-saas/frontend/Dockerfile.prod"
+      - "portfolio-saas/backend/Dockerfile"
+      - ".github/workflows/release-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-test-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build both images
+        working-directory: portfolio-saas
+        run: |
+          docker build -q -t test-backend:a backend &
+          docker build -q -t test-frontend:a -f frontend/Dockerfile.prod frontend
+          wait $!
+      - name: Release while visitors keep asking
+        run: bash portfolio-saas/scripts/test_release_gap.sh
