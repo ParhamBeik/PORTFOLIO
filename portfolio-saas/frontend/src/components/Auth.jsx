@@ -370,8 +370,8 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
         )}
 
         {registering && (
-          // Honeypot: off-screen and out of the tab order, so only a bot fills it.
-          <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+          // Honeypot: clipped in place and out of the tab order, so only a bot fills it.
+          <div aria-hidden="true" className="sr-only">
             <label htmlFor="auth-website">Website</label>
             <input
               id="auth-website"
