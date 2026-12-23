@@ -36,8 +36,8 @@ const valuation = {
   total_assets: 2, priced_assets: 2, quality_status: "partial", excluded: [], liabilities: [], total_liabilities: 0,
   items, hidden_items: [],
   markets: [
-    { market: "tse", label: "Stocks", open: false, last_priced_at: new Date(today).toISOString() },
-    { market: "gold_currency", label: "Gold & FX", open: true, last_priced_at: new Date(today).toISOString() },
+    { market: "stocks", label: "Stocks", open: false, last_priced_at: new Date(today).toISOString() },
+    { market: "gold_fx", label: "Gold & FX", open: true, last_priced_at: new Date(today).toISOString() },
   ],
   accounts: accounts.map((a, i) => ({
     id: a.id, name: a.name, total: i ? "44500000" : "1528000000", cash_tomans: i ? "0" : "1000000000",
@@ -53,18 +53,31 @@ const series = Array.from({ length: 30 }, (_, i) => ({
 }));
 
 const move = (change) => ({ change, since: iso(today - DAY), reason: change == null ? "no_history" : null });
+const cause = (group, effect, change, key) => ({ class: group, effect, change, keys: [key] });
+// Every sentence the effects card can print at once: a closed market, gold beside
+// a coin, a lowered share price, and filings with the longest real titles.
 const changes = {
+  trend_dates: [iso(today), iso(today + DAY)],
+  companies: {
+    kama_stock: {
+      alerted: false, adjusted_on: [iso(today)],
+      filings: [
+        { id: 2, title: "اطلاعات و صورت‌های مالی میاندوره‌ای تلفیقی دورهٔ ۶ ماهه منتهی به ۱۴۰۵/۰۶/۳۱ (حسابرسی نشده) (اصلاحیه)", link: "https://www.codal.ir/Reports/Decision.aspx?LetterSerial=x", date: iso(today), time: "18:21", new: true },
+        { id: 1, title: "گزارش فعالیت ماهانه دوره ۱ ماهه منتهی به ۱۴۰۵/۰۶/۳۱", link: "https://www.codal.ir/Reports/Decision.aspx?LetterSerial=y", date: iso(today - 3 * DAY), time: "09:05", new: false },
+      ],
+    },
+  },
   basis: "nominal_toman", total: 1572500000, periods: ["day", "30", "90", "365"],
   assets: {
     emami_coin: { session: iso(today), trend: Array.from({ length: 28 }, (_, i) => 100 + i), changes: { day: move(-0.006), 30: move(0.021), 90: move(0.16), 365: move(0.567) } },
     kama_stock: { session: iso(today), trend: Array.from({ length: 28 }, (_, i) => 100 - i), changes: { day: move(0.028), 30: move(-0.12), 90: move(-0.03), 365: move(null) } },
   },
   holdings: [
-    { account_id: 7, key: "emami_coin", value: 528000000, effects: { day: -3187123, 30: 10859941, 90: 72827586, 365: 191055520 } },
+    { account_id: 7, key: "emami_coin", value: 528000000, effects: { day: -3187123, 30: 10859941, 90: 72827586, 365: 191055520 }, beside: { day: { key: "gold_18k_gram", change: -0.004, effect: -2124748 } } },
     { account_id: 8, key: "kama_stock", value: 44500000, effects: { day: 1212062, 30: -6068182, 90: -1376289, 365: null } },
   ],
   totals: {
-    day: { effect: -1975061, change: -0.00125, missing: [] }, 30: { effect: 4791759, change: 0.003, missing: [] },
+    day: { effect: -1975061, change: -0.00125, missing: [], causes: [cause("Gold", -3187123, -0.006, "emami_coin"), cause("Stock", 1212062, 0.028, "kama_stock")] }, 30: { effect: 4791759, change: 0.003, missing: [] },
     90: { effect: 71451297, change: 0.047, missing: [] }, 365: { effect: 191055520, change: 0.138, missing: ["kama_stock"] },
   },
 };

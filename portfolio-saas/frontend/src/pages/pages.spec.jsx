@@ -2,7 +2,7 @@
 // for the primary Dashboard page against static fixture payloads at the component-boundary tier of the testing pyramid.
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import Dashboard from "./Dashboard.jsx";
@@ -293,6 +293,31 @@ describe("Page Rendering Tests", () => {
     expect(screen.getAllByTestId("map-tile")).toHaveLength(3);
     expect(screen.getAllByTestId("dashboard-holdings-table-row").at(-1)).toHaveTextContent("Mortgage");
     expect(screen.getByTestId("dashboard-allocation-table")).toHaveTextContent("-200 T");
+  });
+
+  it("puts a share's filings beside its move, and asks once unless an alert already told", async () => {
+    const filing = (id, date) => ({ id, title: `Filing ${id}`, link: `https://codal.ir/${id}`, date, time: "08:10", new: id === 2 });
+    const told = (alerted) => ({
+      ...CHANGES,
+      totals: { day: { ...CHANGES.totals.day, causes: [
+        { class: "Stock", effect: -50, change: -0.05, keys: ["share"] }, { class: "Gold", effect: 20, change: 0.02, keys: ["coin"] },
+      ] } },
+      assets: { ...CHANGES.assets, share: { ...CHANGES.assets.share, session: "2026-12-16" } },
+      companies: { share: { filings: [filing(2, "2026-12-16"), filing(1, "2026-12-12")], adjusted_on: [], alerted } },
+    });
+    api.valuationChanges.mockResolvedValue(told(false));
+    await renderHoldings({ items: HELD });
+    expect(await screen.findByTestId("home-effects-verdict")).toHaveTextContent(/Down 30 Toman, because .*Share.* fell .*5%.*On the other side, .*Coin.* rose .*2%/);
+    const [first, second] = screen.getAllByTestId("home-effects-filing");
+    expect(first).toHaveTextContent("Filed on the same day");
+    expect(second).not.toHaveTextContent("same day");
+    expect(screen.getByRole("link", { name: "Filing 2" })).toHaveAttribute("href", "https://codal.ir/2");
+    expect(screen.getByTestId("home-attention-filing")).toHaveTextContent("Filing 2");
+    cleanup();
+    api.valuationChanges.mockResolvedValue(told(true));
+    await renderHoldings({ items: HELD });
+    await screen.findAllByTestId("home-effects-filing");
+    expect(screen.queryByTestId("home-attention-filing")).toBeNull();
   });
 
   it("lists what needs attention, and only what the server can prove", async () => {
