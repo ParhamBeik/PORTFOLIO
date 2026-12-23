@@ -10,6 +10,7 @@ import io
 import threading
 
 from django.core.cache import cache
+from django.core.management import call_command
 from django.db import close_old_connections, connections
 from django.test import override_settings
 from django.utils import timezone
@@ -455,6 +456,36 @@ def test_signup_asks_for_confirmation_and_signs_in_only_after_it():
     signed_in = APIClient().post("/api/auth/login/", login, format="json")
     assert signed_in.status_code == 200 and signed_in.json()["access"]
     assert "ps_refresh" in signed_in.cookies
+
+
+SEEDED_LOGINS = [
+    ("demofree@portfolio.local", "demofree12345"),
+    ("demopro@portfolio.local", "demopro12345"),
+    ("admin@portfolio.local", "admin12345"),
+]
+
+
+@override_settings(DEBUG=True)
+@pytest.mark.parametrize("seeded_earlier", [False, True], ids=["fresh", "rerun"])
+def test_seed_demo_users_can_sign_in(asset_catalog, seeded_earlier):
+    """The documented dev login works, also for users seeded before it was confirmed."""
+    call_command("seed_demo", stdout=io.StringIO())
+    if seeded_earlier:
+        User.objects.update(email_confirmed_at=None)
+        call_command("seed_demo", stdout=io.StringIO())
+
+    for email, password in SEEDED_LOGINS:
+        response = APIClient().post(
+            "/api/auth/login/", {"email": email, "password": password}, format="json"
+        )
+        assert response.status_code == 200, (email, response.json())
+        assert response.json()["access"]
+
+
+@override_settings(DEBUG=False)
+def test_seed_demo_creates_nobody_outside_debug():
+    call_command("seed_demo", stdout=io.StringIO())
+    assert not User.objects.exists()
 
 
 def test_a_wrong_password_never_reveals_that_an_address_is_unconfirmed():
