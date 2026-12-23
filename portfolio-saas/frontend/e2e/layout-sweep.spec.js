@@ -32,6 +32,7 @@ const items = [
 
 const valuation = {
   total: "1572500000", cash_tomans: "1000000000", basis: "nominal_toman",
+  totals: { toman: "1572500000", usd: "13270.04", eur: null },
   total_assets: 2, priced_assets: 2, quality_status: "partial", excluded: [], liabilities: [], total_liabilities: 0,
   items, hidden_items: [],
   markets: [
@@ -51,12 +52,40 @@ const series = Array.from({ length: 30 }, (_, i) => ({
   is_estimated: i < 20,
 }));
 
+const move = (change) => ({ change, since: iso(today - DAY), reason: change == null ? "no_history" : null });
+const changes = {
+  basis: "nominal_toman", total: 1572500000, periods: ["day", "30", "90", "365"],
+  assets: {
+    emami_coin: { session: iso(today), trend: Array.from({ length: 28 }, (_, i) => 100 + i), changes: { day: move(-0.006), 30: move(0.021), 90: move(0.16), 365: move(0.567) } },
+    kama_stock: { session: iso(today), trend: Array.from({ length: 28 }, (_, i) => 100 - i), changes: { day: move(0.028), 30: move(-0.12), 90: move(-0.03), 365: move(null) } },
+  },
+  holdings: [
+    { account_id: 7, key: "emami_coin", value: 528000000, effects: { day: -3187123, 30: 10859941, 90: 72827586, 365: 191055520 } },
+    { account_id: 8, key: "kama_stock", value: 44500000, effects: { day: 1212062, 30: -6068182, 90: -1376289, 365: null } },
+  ],
+  totals: {
+    day: { effect: -1975061, change: -0.00125, missing: [] }, 30: { effect: 4791759, change: 0.003, missing: [] },
+    90: { effect: 71451297, change: 0.047, missing: [] }, 365: { effect: 191055520, change: 0.138, missing: ["kama_stock"] },
+  },
+};
+
+const line = (i, by) => 100 + i * by + Math.sin(i / 3) * 2;
+const benchmarks = {
+  basis: "nominal_toman", window: 365, requested_window: 365,
+  data_window: { start: series[0].date, end: series[29].date, observations: 30 },
+  series: series.map((s, i) => ({ x: `${s.date}T00:00:00+00:00`, portfolio: line(i, 0.5), gold_18k_gram: line(i, 0.6), usd_cash: line(i, 0.3), euro_cash: line(i, 0.31), tse_index: line(i, 0.29) })),
+  labels: { portfolio: "Your portfolio", gold_18k_gram: "18k gold", usd_cash: "US dollar", euro_cash: "Euro", tse_index: "TSE index (TEDPIX)" },
+  unavailable: [{ key: "emami_coin", label: "Emami coin", reason: "its price history has gaps" }],
+};
+
 function respond(path) {
   if (path === "/api/token/refresh/") return { access: "fixture-access" };
   if (path === "/api/auth/me/") return { id: 1, email: "fixture@example.test", role: "user", risk_profile: "balanced", date_joined: "2026-01-01T00:00:00Z" };
   if (path === "/api/auth/csrf/") return {};
   if (path === "/api/accounts/") return accounts;
   if (path === "/api/valuation/") return valuation;
+  if (path === "/api/valuation/changes/") return changes;
+  if (path === "/api/analytics/benchmarks/") return benchmarks;
   if (path === "/api/snapshots/") return { basis: "nominal_toman", series, trades: [] };
   if (/^\/api\/accounts\/\d+\/liabilities\/$/.test(path)) return [];
   if (/^\/api\/accounts\/\d+\/performance\/$/.test(path)) {
@@ -146,8 +175,8 @@ for (const width of [390, 1280]) {
     await fixtureApi(page);
     await page.goto("/");
     await settle(page);
-    const charts = page.locator("[data-testid=dashboard-trend] canvas, [data-testid=dashboard-allocation] canvas");
-    expect(await charts.count()).toBeGreaterThan(0);
+    const charts = page.locator("[data-testid=dashboard-trend] canvas, [data-testid=home-market] canvas");
+    expect(await charts.count()).toBe(2);
     for (const canvas of await charts.all()) {
       await canvas.scrollIntoViewIfNeeded();
       const box = await canvas.boundingBox();
@@ -222,6 +251,38 @@ test("the Persian UI leaves no English on Home or in the add dialog", async ({ p
   await page.locator("[data-testid^=add-transaction-portfolio-]").first().click();
   await page.getByTestId("add-transaction-category-gold").click();
   expect((await english()).filter((s) => !allowed.has(s))).toEqual([]);
+});
+
+test("the total stays on screen while the page scrolls, on every portfolio page", async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 860 });
+  await fixtureApi(page);
+  for (const route of ROUTES) {
+    await page.goto(route);
+    await expect(page.getByTestId("worth-toman")).toHaveText(/1,572,500,000/);
+    await settle(page);
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(page.getByTestId("worth-toman")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("worth-usd")).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test("the theme button repaints the charts already on screen", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await fixtureApi(page);
+  await page.goto("/");
+  await settle(page);
+  // The darkest and lightest ink on the canvas: your own line is near black in
+  // light mode and near white in dark mode.
+  const lightest = () => page.locator("[data-testid=dashboard-trend] canvas").evaluate((c) => {
+    const { data } = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+    let top = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i + 3] > 250) top = Math.max(top, Math.min(data[i], data[i + 1], data[i + 2]));
+    return top;
+  });
+  expect(await lightest()).toBeLessThan(240);
+  await page.getByTestId("theme-toggle").click();
+  await expect.poll(lightest).toBeGreaterThan(240);
 });
 
 test("the Persian sign-in page leaves no English, and offers the language switch", async ({ page }) => {

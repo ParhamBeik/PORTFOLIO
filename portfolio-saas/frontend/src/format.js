@@ -10,7 +10,7 @@
 //
 // Money is Toman. The backend serializes Decimals as strings — Number() them.
 
-import { currentLang, translate } from "./i18n.js";
+import { currentLang, localDigits, translate } from "./i18n.js";
 import { jalaliLabel, toJalali } from "./jalali.js";
 
 /** User-facing performance metric names (API fields remain twr / xirr). */
@@ -26,12 +26,12 @@ const nf = (max) => ({ maximumFractionDigits: max });
 const bad = (n) => n === null || n === undefined || n === "" || isNaN(Number(n));
 
 export const num = (n, d = 2) =>
-  bad(n) ? "—" : Number(n).toLocaleString("en-US", nf(d));
+  bad(n) ? "—" : localDigits(Number(n).toLocaleString("en-US", nf(d)));
 
 // A number followed by a Latin unit, in a right-to-left page: the space between a
 // digit and a letter takes the page's direction, so "30,702,452,972 T" drew as
 // "T 30,702,452,972". LRI…PDI keeps the amount one left-to-right unit.
-const ltr = (text) => "\u2066" + text + "\u2069";
+const ltr = (text) => "\u2066" + localDigits(text) + "\u2069";
 
 export const toman = (n) =>
   bad(n) ? "—" : ltr(Number(n).toLocaleString("en-US", nf(0)) + "\u00a0T");
@@ -41,7 +41,7 @@ export const toman = (n) =>
 // 1405-07-22" as "22-07-1405". LRI…PDI isolates the amount so it cannot
 // reorder its neighbours.
 export const rial = (n) =>
-  bad(n) ? "—" : "\u2066" + Number(n).toLocaleString("en-US", nf(0)) + " ﷼\u2069";
+  bad(n) ? "—" : ltr(Number(n).toLocaleString("en-US", nf(0)) + " ﷼");
 
 /**
  * Money in the basis the user picked, which is NOT always Toman.
@@ -105,13 +105,13 @@ export const unitPrice = (n, currency, basis = "nominal_toman") => {
 
 /** @param {number} f fraction, e.g. 0.12 → "12.0%" */
 export const pct = (f, d = 1) =>
-  bad(f) ? "—" : (Number(f) * 100).toLocaleString("en-US", nf(d)) + "%";
+  bad(f) ? "—" : localDigits((Number(f) * 100).toLocaleString("en-US", nf(d)) + "%");
 
 /** Like pct, but a real, tiny share reads "<0.1%" rather than "0%". */
 export const pctShare = (f, d = 1) => {
   if (bad(f)) return "—";
   const floor = 0.5 / 10 ** (d + 2);
-  return Number(f) > 0 && Number(f) < floor ? `<${(floor * 2 * 100).toFixed(d)}%` : pct(f, d);
+  return Number(f) > 0 && Number(f) < floor ? localDigits(`<${(floor * 2 * 100).toFixed(d)}%`) : pct(f, d);
 };
 
 // The sign goes inside the left-to-right run: outside it, a Persian page drew
@@ -154,10 +154,10 @@ export function tomanCompact(n, digits = 1) {
   if (bad(n)) return "—";
   const v = Number(n);
   const a = Math.abs(v);
-  if (a >= 1e9) return (v / 1e9).toFixed(digits) + compactMark("B");
-  if (a >= 1e6) return (v / 1e6).toFixed(digits) + compactMark("M");
-  if (a >= 1e3) return (v / 1e3).toFixed(0) + compactMark("K");
-  return String(Math.round(v));
+  if (a >= 1e9) return localDigits((v / 1e9).toFixed(digits)) + compactMark("B");
+  if (a >= 1e6) return localDigits((v / 1e6).toFixed(digits)) + compactMark("M");
+  if (a >= 1e3) return localDigits((v / 1e3).toFixed(0)) + compactMark("K");
+  return localDigits(String(Math.round(v)));
 }
 
 /**
@@ -177,9 +177,9 @@ export function moneyCompact(n, basis = "nominal_toman", digits = 1) {
   const a = Math.abs(v);
   const mark = basis === "usd_denominated" ? "$" : "";
   const tail = basis === "usdt_denominated" ? " USDT" : "";
-  if (a >= 1e9) return mark + (v / 1e9).toFixed(digits) + compactMark("B") + tail;
-  if (a >= 1e6) return mark + (v / 1e6).toFixed(digits) + compactMark("M") + tail;
-  if (a >= 1e3) return mark + (v / 1e3).toFixed(digits) + compactMark("K") + tail;
+  if (a >= 1e9) return mark + localDigits((v / 1e9).toFixed(digits)) + compactMark("B") + tail;
+  if (a >= 1e6) return mark + localDigits((v / 1e6).toFixed(digits)) + compactMark("M") + tail;
+  if (a >= 1e3) return mark + localDigits((v / 1e3).toFixed(digits)) + compactMark("K") + tail;
   return money(v, basis);
 }
 
@@ -197,9 +197,9 @@ export function compactAxisDigits(max, interval) {
 }
 
 // Tehran wall clock — the backend stores UTC, the reader is in Iran. A Persian
-// reader gets the Persian calendar and month names (Latin digits, as every
-// other number on the page): chart axes read "Sept 30, Oct 06" in Persian mode.
-const dtf = (opts) =>
+// reader gets the Persian calendar, month names and digits: chart axes read "Sept 30, Oct 06" in Persian mode.
+const dtf = (opts) => ({ format: (d) => localDigits(formatter(opts).format(d)) });
+const formatter = (opts) =>
   currentLang() === "fa"
     ? new Intl.DateTimeFormat("fa-IR-u-ca-persian-nu-latn", {
         timeZone: "Asia/Tehran",
@@ -304,7 +304,7 @@ export function serverText(text) {
   for (const [re, key] of SERVER_PATTERNS) {
     const m = text.match(re);
     // A count takes Persian digits only as a number (i18n.js `fill`).
-    if (m) return translate(typeof key === "function" ? key(m[1]) : key, undefined, { n: /^\d+$/.test(m[1]) ? Number(m[1]) : m[1], b: m[2], c: m[3] });
+    if (m) return translate(typeof key === "function" ? key(m[1]) : key, undefined, { n: /^\d+$/.test(m[1]) ? Number(m[1]) : m[1], b: localDigits(m[2]), c: localDigits(m[3]) });
   }
   const field = text.match(/^(quantity|amount_tomans|unit_price_tomans) (is required|must be a number|must be positive or zero|must be positive)\.$/);
   if (field) return translate(IMPORT_RULE[field[2]], undefined, { field: translate(IMPORT_FIELD[field[1]]) });
@@ -421,7 +421,7 @@ export const quantity = (n, step) => {
 };
 
 /** Floor area, e.g. "91 m²". */
-export const area = (sqm) => (bad(sqm) ? "—" : num(sqm, 2) + " m²");
+export const area = (sqm) => (bad(sqm) ? "—" : ltr(num(sqm, 2) + " m²"));
 
 /** Real-estate unit price: what one square meter costs, e.g. "100,000,000 T / m²". */
 export const perSqm = (n, basis) => (bad(n) ? "—" : ltr(money(n, basis) + " / m²"));
@@ -440,11 +440,17 @@ export const holdingUnitPrice = (row, basis) => {
 };
 
 /**
- * A colour per asset class, for every allocation chart in the app. Assigned by
- * rank, Gold was blue on one screen and orange on the next the moment cash
- * outgrew it; a class keeps its colour wherever it appears.
+ * A colour per asset class, wherever it appears. Assigned by rank, Gold was
+ * blue on one screen and orange on the next the moment cash outgrew it.
  */
-export const CLASS_SLOT = { Gold: 0, Cash: 1, Stock: 2, Crypto: 3, "Real Estate": 4, Other: 5 };
+export const CLASS_COLOR = {
+  Gold: "var(--c-asset-gold)",
+  Cash: "var(--c-asset-cash)",
+  Stock: "var(--c-asset-stock)",
+  Crypto: "var(--c-asset-crypto)",
+  "Real Estate": "var(--c-asset-house)",
+  Other: "var(--c-axis)",
+};
 
 /**
  * Holdings grouped by asset class, for the allocation rings.
@@ -463,9 +469,21 @@ export function allocationByClass(items, cash = 0) {
   if (Number(cash) > 0) totals.set("Cash", (totals.get("Cash") || 0) + Number(cash));
   const groups = [...totals.entries()]
     .filter(([, value]) => value > 0)
-    .map(([key, value]) => ({ name: humanize(key), value, slot: CLASS_SLOT[key] ?? CLASS_SLOT.Other }))
+    .map(([key, value]) => ({ key, name: humanize(key), value, color: CLASS_COLOR[key] || CLASS_COLOR.Other }))
     .sort((a, b) => b.value - a.value);
   if (groups.length <= 8) return groups;
   const rest = groups.slice(7).reduce((sum, g) => sum + g.value, 0);
-  return [...groups.slice(0, 7), { name: "Other", value: rest, slot: CLASS_SLOT.Other }];
+  return [...groups.slice(0, 7), { key: "Other", name: humanize("Other"), value: rest, color: CLASS_COLOR.Other }];
 }
+
+/** `money` that always shows its sign. */
+export const signedMoney = (v, basis) => signed((n) => money(n, basis))(v);
+
+/** A signed whole amount with no currency mark, where the label names it. */
+export const signedNumber = signed((v) => num(v, 0));
+
+/** A day's change of a whole portfolio is often under 0.1%, so it keeps two decimals. */
+export const signedPct2 = signed((v) => pct(v, 2));
+
+/** Percentage points between two growth fractions: 0.52 against 0.46 is "+6". */
+export const points = signed((v) => num(Number(v) * 100, 1));

@@ -7,23 +7,22 @@ import {
   dismissCorporateAction,
 } from "../api.js";
 import { num } from "../format.js";
-import { Button, Card, ErrorState, Table } from "./ui.jsx";
+import { Button, ErrorState, Table } from "./ui.jsx";
 
 /**
  * Capital increases on the user's TSE holdings, waiting for a yes or no.
  *
  * Nothing is booked until the user accepts: the detected factor can carry a
  * same-day dividend, and a paid rights issue is not free shares, so the
- * suggested quantity is editable. Renders nothing when there is nothing to
- * decide, so the home page stays quiet.
+ * suggested quantity is editable. Opened from "Needs your attention" on Home.
  */
-export default function CorporateActionsCard({ onBooked }) {
-  const state = useApi(corporateActionSuggestions, []);
+export const useCorporateActions = () => useApi(corporateActionSuggestions, []);
+
+/** `onDecided(booked)` runs after each answer; `booked` when shares were added. */
+export default function CorporateActions({ rows, onDecided }) {
   const [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
-  const rows = state.data?.results || [];
-  if (!rows.length) return null;
 
   const keyOf = (r) => `${r.account_id}:${r.symbol}:${r.date}`;
   const decide = async (row, accept) => {
@@ -35,11 +34,10 @@ export default function CorporateActionsCard({ onBooked }) {
         await acceptCorporateAction(row.account_id, {
           ...target, quantity: drafts[keyOf(row)] ?? row.suggested_quantity,
         });
-        onBooked?.();
       } else {
         await dismissCorporateAction(row.account_id, target);
       }
-      state.reload();
+      onDecided(accept);
     } catch (e) {
       setError(e);
     } finally {
@@ -58,7 +56,7 @@ export default function CorporateActionsCard({ onBooked }) {
       align: "right",
       render: (r) => (
         <input
-          className="w-28 rounded border border-border bg-transparent px-2 py-1 text-right"
+          className="w-28 rounded border border-border bg-transparent px-2 py-1 text-end"
           inputMode="numeric"
           aria-label={translate("New shares of {symbol} on {date}", undefined, { symbol: r.symbol, date: r.date })}
           value={drafts[keyOf(r)] ?? r.suggested_quantity}
@@ -82,13 +80,10 @@ export default function CorporateActionsCard({ onBooked }) {
   ];
 
   return (
-    <Card
-      title="Capital increases to confirm"
-      subtitle="Detected from exchange prices and Codal. Check the share count against your broker before adding."
-      testId="dashboard-corporate-actions"
-    >
+    <>
+      <p className="mb-3 text-sm text-muted">{translate("Detected from exchange prices and Codal. Check the share count against your broker before adding.")}</p>
       {error && <ErrorState error={error} testId="dashboard-corporate-actions-error" />}
       <Table columns={columns} rows={rows} rowKey={keyOf} testId="dashboard-corporate-actions-table" mobileCards />
-    </Card>
+    </>
   );
 }

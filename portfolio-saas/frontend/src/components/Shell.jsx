@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import AccountMenu from "./AccountMenu.jsx";
 import LanguageToggle from "./LanguageToggle.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
 import Logo from "./Logo.jsx";
 import { usePortfolio } from "./PortfolioContext.jsx";
+import { WorthBar, WorthProvider } from "./Worth.jsx";
 import { useT } from "../i18n.js";
 import { createAccount } from "../api.js";
 import { Button, ErrorState, Field, Input, Modal, Select } from "./ui.jsx";
@@ -285,6 +286,7 @@ function BasisToggle({ basis, setBasis }) {
 }
 
 const NEW_PORTFOLIO = "__new__";
+const NO_WORTH = new Set(["/onboarding", "/ops"]);
 
 /**
  * Name, and optionally what it is for. Onboarding was the only place a
@@ -374,6 +376,10 @@ export default function Shell({ user, onLogout, onUserChange }) {
   const { accounts, activeId, setActive, basis, setBasis, error, reload } = usePortfolio();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Every page about the portfolio carries its total. Onboarding has none yet,
+  // and Ops is about the machine, not the money.
+  const { pathname } = useLocation();
+  const showWorth = !NO_WORTH.has(pathname);
 
   // Stable, because the drawer's focus-and-scroll-lock effect lists it as a
   // dependency. A fresh closure per render tore that effect down and rebuilt it
@@ -385,15 +391,16 @@ export default function Shell({ user, onLogout, onUserChange }) {
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
   return (
+    <WorthProvider enabled={showWorth}>
     <div className="flex min-h-full flex-col">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:m-2 focus:rounded focus:bg-[var(--c-accent-fill)] focus:px-3 focus:py-2 focus:text-white"
+        className="sr-only focus:not-sr-only focus:absolute focus:m-2 focus:rounded focus:z-30 focus:bg-key focus:px-3 focus:py-2 focus:text-on-key"
       >
         {t("Skip to content")}
       </a>
 
-      <header className="app-header sticky top-0 z-20 border-b border-border">
+      <header className="app-header border-b border-border">
         <div className="flex min-h-[3.5rem] items-center gap-x-3 px-4 sm:gap-x-4 py-2 lg:min-h-[4.25rem] lg:gap-x-5 lg:gap-y-3 lg:px-6 lg:py-3">
           <NavLink
             to="/"
@@ -418,7 +425,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
           {/* Which portfolio, priced in what: these say what every number on the
               page MEANS, so they stay on screen at every width. On a phone they
               share the brand row -- a second row of labelled selects cost 100px
-              of a sticky header and still cut "All portfolios" to "All portfo".
+              of header and still cut "All portfolios" to "All portfo".
               Basis is a two-way switch, so it is a toggle, not a dropdown. */}
           <div
             className="app-toolbar order-2 lg:order-3 lg:ml-auto"
@@ -470,7 +477,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
               to="/activity?add=trade"
               data-testid="header-add-trade"
               onMouseEnter={() => prefetchRoute("/activity")}
-              className="hidden xl:inline-flex min-h-9 items-center gap-1 rounded-lg bg-[var(--c-accent-fill)] px-3 text-xs font-semibold text-white shadow-sm transition hover:opacity-90"
+              className="hidden xl:inline-flex min-h-9 items-center gap-1 rounded-lg bg-key px-3 text-[13px] font-semibold text-on-key transition hover:opacity-90"
             >
               <span aria-hidden="true">+</span>
               <span>{t("Add")}</span>
@@ -503,6 +510,8 @@ export default function Shell({ user, onLogout, onUserChange }) {
 
       {user?.is_demo && <DemoBanner onExit={onLogout} />}
 
+      {showWorth && <WorthBar />}
+
       {creating && (
         <NewPortfolioDialog
           onClose={() => setCreating(false)}
@@ -533,7 +542,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
           reader can see. The pages genuinely shorter than this — the legal
           text, onboarding — pay one header's worth of extra scroll to reach
           it. */}
-      <main id="main" tabIndex={-1} className="mx-auto min-h-[100svh] w-full max-w-7xl flex-1 px-4 py-6 lg:px-6">
+      <main id="main" tabIndex={-1} className="mx-auto min-h-[100svh] w-full max-w-[1360px] flex-1 px-3 py-4 sm:px-7 sm:py-6">
         {error && (
           <div className="mb-4">
             <ErrorState error={{ message: `Could not load portfolios: ${error}` }} onRetry={reload} />
@@ -552,5 +561,6 @@ export default function Shell({ user, onLogout, onUserChange }) {
         <span>{t("Informational use only. Not investment advice.")}</span>
       </footer>
     </div>
+    </WorthProvider>
   );
 }

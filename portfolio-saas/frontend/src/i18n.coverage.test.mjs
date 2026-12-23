@@ -22,7 +22,7 @@ const known = (key, dictionary = allWords) =>
 
 test("every interface label has a Persian entry", () => {
   const missing = new Set();
-  for (const dir of ["", "pages", "components"]) {
+  for (const dir of ["", "pages", "pages/home", "components"]) {
     for (const name of readdirSync(join(root, dir))) {
       if (!name.endsWith(".jsx") || SKIP.test(name)) continue;
       const source = readFileSync(join(root, dir, name), "utf8")

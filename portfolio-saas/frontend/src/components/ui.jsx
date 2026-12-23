@@ -7,7 +7,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { useT } from "../i18n.js";
+import { localDigits, useT } from "../i18n.js";
 import { serverText } from "../format.js";
 
 import {
@@ -53,10 +53,11 @@ export const Delta = ({ value, format }) => (
  * the card, so it can never land off the edge of a phone screen the way a
  * floating popover does. Text that every reader needs belongs in the body.
  */
-export function Card({ title, subtitle, info, actions, children, testId, className = "" }) {
+export function Card({ title, subtitle, lead, info, actions, children, testId, className = "" }) {
   const t = useT();
   const [infoOpen, setInfoOpen] = useState(false);
   const infoId = testId ? `${testId}-info` : undefined;
+  // `lead` is the card's answer in one sentence. It always shows.
   // A subtitle that is a sentence is an explanation, and goes behind the (i)
   // with `info`; a short one is a label ("Hypothetical — not orders", a key)
   // and stays on screen. One rule here instead of a judgement at fifty sites.
@@ -68,14 +69,14 @@ export function Card({ title, subtitle, info, actions, children, testId, classNa
   return (
     <section
       data-testid={testId}
-      className={`surface-card rounded-2xl border border-border bg-panel p-4 sm:p-5 ${className}`}
+      className={`rounded-xl border border-border bg-panel px-4 pt-3.5 pb-4 sm:px-5 sm:pt-[18px] sm:pb-5 ${className}`}
     >
       {(title || actions) && (
-        <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <header className="-mx-4 mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 pb-3.5 sm:-mx-5 sm:px-5">
           <div className="min-w-0">
             {title && (
               <div className="flex items-center gap-1">
-                <h2 className="text-base font-semibold">{t(title)}</h2>
+                <h2 className="text-[17px] font-bold">{t(title)}</h2>
                 {details && (
                   <InfoToggle
                     open={infoOpen}
@@ -86,7 +87,7 @@ export function Card({ title, subtitle, info, actions, children, testId, classNa
                 )}
               </div>
             )}
-            {shownSubtitle && <p className="mt-1 max-w-prose text-sm text-muted">{t(shownSubtitle)}</p>}
+            {(lead || shownSubtitle) && <p className="mt-0.5 max-w-prose text-sm text-muted">{lead || t(shownSubtitle)}</p>}
           </div>
           {/* `min-w-0 max-w-full`: a flex item will not shrink below its
               content by default, so a row of tabs in here stretched the whole
@@ -146,7 +147,7 @@ export function StatTile({ label, value, sub, valueTone = "neutral", size = "md"
       data-testid={testId}
       className={`rounded-xl border border-border bg-panel-2 px-4 ${size === "lg" ? "py-4" : "py-3"}`}
     >
-      <div className="text-xs font-medium tracking-wide text-muted uppercase">{t(label)}</div>
+      <div className="text-[13px] font-medium text-muted">{t(label)}</div>
       <div className={`mt-1 font-semibold ${size === "lg" ? "text-4xl" : "text-2xl"} ${tone[valueTone]}`}>
         {t(value)}
       </div>
@@ -215,22 +216,22 @@ const DISABLED_DIM = "disabled:cursor-not-allowed disabled:opacity-60";
 // Form controls are 16px on a phone: iOS Safari zooms the whole page into any
 // focused field under 16px and does not zoom back out, which reads as the
 // layout jumping. 14px from `sm` up, where no browser does that.
-const FIELD = "min-h-10 rounded-md border border-border bg-panel-2 px-2.5 py-1.5 text-base text-text sm:min-h-8 sm:text-sm";
+const FIELD = "min-h-10 rounded-lg border border-border bg-panel-2 px-2.5 py-1.5 text-base text-text sm:min-h-9 sm:text-sm";
 
-// `-fill` on the two solid variants: white on the display accent is 3.64:1 and
-// white on the display green is 3.35:1, and this is the primary call to action
-// on every screen including the sign-in page.
+// The main button is dark on light and light on dark, so its text is `on-key`
+// and never plain white. `-fill` on the green one: white on the display green is
+// 3.35:1.
 const BUTTON_STYLES = {
-  primary: "bg-[var(--c-accent-fill)] text-white hover:opacity-90 border-transparent",
+  primary: "bg-key text-on-key hover:opacity-90 border-transparent",
   success: "bg-[var(--c-good-fill)] text-white hover:opacity-90 border-transparent",
   ghost: "bg-panel-2 text-text hover:bg-border border-border",
   danger: "bg-transparent text-[var(--c-critical-text)] hover:bg-panel-2 border-transparent",
   link: "bg-transparent text-[var(--c-accent-text)] underline underline-offset-2 border-transparent px-1 py-0",
 };
 
-// 40px tall on a phone (a finger-sized target), 32px from `sm` up.
+// 40px tall on a phone (a finger-sized target), 36px from `sm` up.
 const buttonClass = (variant, className) =>
-  `inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${variant === "link" ? "" : "min-h-10 sm:min-h-8"} ${DISABLED_DIM} ${BUTTON_STYLES[variant]} ${className}`;
+  `inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-[13px] font-medium transition-colors ${variant === "link" ? "" : "min-h-10 sm:min-h-9"} ${DISABLED_DIM} ${BUTTON_STYLES[variant]} ${className}`;
 
 export function Button({ variant = "ghost", className = "", children, ...props }) {
   const t = useT();
@@ -270,7 +271,7 @@ export function Field({ label, hint, children }) {
   const t = useT();
   return (
     <div>
-      <div className="mb-1 text-xs font-medium tracking-wide text-muted uppercase">{t(label)}</div>
+      <div className="mb-1 text-[13px] font-medium text-muted">{t(label)}</div>
       {children}
       {hint && <p className="mt-1 text-xs text-muted">{t(hint)}</p>}
     </div>
@@ -343,7 +344,7 @@ export function JalaliDateField({ value, onChange, testId, todayLabel = "Today" 
           ‹
         </Button>
         <span className="text-sm font-medium" data-testid={testId ? `${testId}-month` : undefined}>
-          {t(JALALI_MONTHS[view.jm - 1])} {view.jy}
+          {t(JALALI_MONTHS[view.jm - 1])} {localDigits(String(view.jy))}
         </span>
         <Button
           onClick={() => step(1)}
@@ -354,7 +355,7 @@ export function JalaliDateField({ value, onChange, testId, todayLabel = "Today" 
         </Button>
       </div>
 
-      <div className="grid grid-cols-7 gap-1 text-center text-[0.625rem] font-semibold tracking-wide text-muted uppercase">
+      <div className="grid grid-cols-7 gap-1 text-center text-xs font-medium text-muted">
         {JALALI_WEEKDAYS.map((d) => (
           <span key={d}>{t(d)}</span>
         ))}
@@ -375,13 +376,13 @@ export function JalaliDateField({ value, onChange, testId, todayLabel = "Today" 
               data-testid={testId ? `${testId}-day-${jd}` : undefined}
               className={`rounded-md border py-1.5 text-sm transition-colors ${DISABLED_DIM} disabled:border-transparent ${
                 isSelected
-                  ? "border-accent bg-[var(--c-accent-fill)] text-white"
+                  ? "border-transparent bg-key text-on-key"
                   : isToday
                     ? "border-accent/50 bg-panel text-text"
                     : "border-transparent text-text hover:bg-panel"
               }`}
             >
-              {jd}
+              {localDigits(String(jd))}
             </button>
           );
         })}
@@ -417,7 +418,7 @@ export function Tabs({ options, value, onChange, label, testId, grid = false }) 
       // half the options on a second line and the control changed height when
       // a label was translated. `grid` is for a row of long labels that is the
       // page's main choice: two columns on a phone so none hides off-screen.
-      className={`no-scrollbar max-w-full gap-1 rounded-lg border border-border bg-panel-2 p-1 ${
+      className={`no-scrollbar max-w-full gap-0.5 rounded-[9px] bg-panel-2 p-[3px] ${
         grid ? "grid grid-cols-2 sm:inline-flex sm:overflow-x-auto" : "inline-flex overflow-x-auto"
       }`}
     >
@@ -429,9 +430,9 @@ export function Tabs({ options, value, onChange, label, testId, grid = false }) 
           aria-pressed={value === o.value}
           data-testid={testId ? `${testId}-${o.value}` : undefined}
           onClick={() => onChange(o.value)}
-          className={`min-h-9 shrink-0 rounded-md px-3 text-sm font-medium transition-colors sm:min-h-7 sm:whitespace-nowrap ${grid ? "leading-tight" : "whitespace-nowrap"} ${DISABLED_DIM} ${
+          className={`min-h-9 shrink-0 rounded-md px-3 text-[13px] font-medium transition-colors sm:min-h-[34px] sm:whitespace-nowrap ${grid ? "leading-tight" : "whitespace-nowrap"} ${DISABLED_DIM} ${
             value === o.value
-              ? "bg-panel text-text shadow-[0_0_0_1px_var(--c-border),0_1px_2px_rgb(0_0_0/0.08)]"
+              ? "bg-panel text-text ring-1 ring-inset ring-border"
               : "text-muted hover:text-text"
           }`}
         >
@@ -458,13 +459,18 @@ export function Tabs({ options, value, onChange, label, testId, grid = false }) 
  *   "title"  — first line, left (the asset)
  *   "value"  — first line, right (the amount that matters)
  *   "meta"   — one small muted line under it, joined with "·"
+ *   "meta2"  — a second such line under the first
  *   "action" — a row button, at the end of that line (Save, Delete)
+ *   "hide"   — not on a phone at all: it is behind `onOpen`, or on the desktop only
  *   omitted  — hidden until the card is expanded, then a labelled line
  * Expanding is a real button (aria-expanded), so it works without a pointer.
+ *
+ * `onOpen(row)` opens a row's detail on a click anywhere in it. The caller still
+ * renders a button in one cell, for a keyboard and a screen reader.
  */
-const MOBILE_SHOWN = new Set(["title", "value", "meta", "action"]);
+const MOBILE_SHOWN = new Set(["title", "value", "meta", "meta2", "action", "hide"]);
 
-export function Table({ columns, rows, rowKey, empty = "No rows.", testId, caption, rowClass, mobileCards = false }) {
+export function Table({ columns, rows, rowKey, empty = "No rows.", testId, caption, rowClass, onOpen, mobileCards = false }) {
   const t = useT();
   const [open, setOpen] = useState(() => new Set());
   if (!rows?.length) return <Empty testId={testId ? `${testId}-empty` : undefined}>{empty}</Empty>;
@@ -480,21 +486,24 @@ export function Table({ columns, rows, rowKey, empty = "No rows.", testId, capti
 
   // Phone-only styling is all `max-sm:` so the desktop table renders exactly
   // as it did before roles existed.
-  const metaKeys = columns.filter((c) => c.mobile === "meta").map((c) => c.key);
+  const metaKeys = ["meta", "meta2"].map((role) => columns.filter((c) => c.mobile === role).map((c) => c.key));
+  const metaRow = { meta: 0, meta2: 1 };
   const cellClass = (c, expanded) => {
-    // A right-aligned column is a number, and a number never wraps: a price
+    // "right" is the end of the row, which in Persian is the left. The column
+    // is a number, and a number never wraps: a price
     // split as "170,000,000" over "T" reads as two values.
-    const align = c.align === "right" ? "text-right whitespace-nowrap" : "";
+    const align = c.align === "right" ? "text-end whitespace-nowrap" : "";
     if (!mobileCards) return `px-3 py-2 ${align}`;
     if (!compact) return `px-3 py-2 flex items-start justify-between gap-3 sm:table-cell ${align}`;
     const base = `px-3 py-2 sm:table-cell ${align}`;
     if (c.mobile === "title") return `${base} max-sm:order-1 max-sm:min-w-0 max-sm:flex-1 max-sm:px-1 max-sm:py-1 max-sm:font-medium`;
-    if (c.mobile === "value") return `${base} max-sm:order-2 max-sm:px-1 max-sm:py-1 max-sm:text-right max-sm:font-medium max-sm:tabular-nums`;
+    if (c.mobile === "value") return `${base} max-sm:order-2 max-sm:px-1 max-sm:py-1 max-sm:text-end max-sm:font-medium max-sm:tabular-nums`;
     // A button among the "·"-joined details read as one more detail.
     if (c.mobile === "action") return `${base} max-sm:order-5 max-sm:ms-auto max-sm:px-1 max-sm:py-1`;
-    if (c.mobile === "meta") {
-      const sep = metaKeys.indexOf(c.key) > 0 ? "max-sm:before:me-1 max-sm:before:content-['·']" : "";
-      return `${base} max-sm:order-4 max-sm:inline-flex max-sm:items-center max-sm:py-0 max-sm:pe-1 max-sm:ps-1 max-sm:text-xs max-sm:text-muted ${sep}`;
+    if (c.mobile === "hide") return `${base} max-sm:hidden`;
+    if (c.mobile in metaRow) {
+      const sep = metaKeys[metaRow[c.mobile]].indexOf(c.key) > 0 ? "max-sm:before:me-1 max-sm:before:content-['·']" : "";
+      return `${base} ${c.mobile === "meta2" ? "max-sm:order-8" : "max-sm:order-4"} max-sm:inline-flex max-sm:items-center max-sm:py-0 max-sm:pe-1 max-sm:ps-1 max-sm:text-xs max-sm:text-muted ${sep}`;
     }
     return `${base} ${expanded ? "max-sm:order-6 max-sm:flex max-sm:basis-full max-sm:items-start max-sm:justify-between max-sm:gap-3 max-sm:px-1 max-sm:py-1" : "max-sm:hidden"}`;
   };
@@ -510,8 +519,8 @@ export function Table({ columns, rows, rowKey, empty = "No rows.", testId, capti
                 key={c.key}
                 scope="col"
                 style={c.width ? { width: c.width } : undefined}
-                className={`px-3 py-2 text-xs font-medium tracking-wide text-muted uppercase ${
-                  c.align === "right" ? "text-right" : ""
+                className={`px-3 py-2 text-[13px] font-medium text-muted ${
+                  c.align === "right" ? "text-end" : "text-start"
                 }`}
               >
                 {t(c.header)}
@@ -524,7 +533,7 @@ export function Table({ columns, rows, rowKey, empty = "No rows.", testId, capti
           {rows.map((row, i) => {
             const key = rowKey ? rowKey(row) : i;
             const expanded = open.has(key);
-            let metaShown = false;
+            const metaShown = new Set();
             const card = compact
               ? "mb-2 flex flex-wrap items-baseline rounded-lg border border-border/60 px-2 py-1.5 last:mb-0 sm:mb-0 sm:table-row sm:rounded-none sm:border-x-0 sm:border-t-0 sm:p-0"
               : "mb-3 block rounded-lg border border-border/60 p-2 last:mb-0 sm:mb-0 sm:table-row sm:rounded-none sm:border-x-0 sm:border-t-0 sm:p-0";
@@ -532,33 +541,41 @@ export function Table({ columns, rows, rowKey, empty = "No rows.", testId, capti
               <tr
                 key={key}
                 data-testid={testId ? `${testId}-row` : undefined}
+                // A click that hit a control belongs to that control.
+                onClick={onOpen ? (e) => {
+                  if (e.target.closest("a, button, input")) return;
+                  // Focus the row's own button first, so closing the detail comes back here.
+                  e.currentTarget.querySelector("button")?.focus();
+                  onOpen(row);
+                } : undefined}
                 // A phone card keeps its border on the last row; only the desktop table drops it.
-                className={`group border-b border-border/60 ${mobileCards ? "sm:last:border-b-0" : "last:border-0"} hover:bg-panel-2 ${mobileCards ? card : ""} ${
+                className={`group border-b border-border/60 ${mobileCards ? "sm:last:border-b-0" : "last:border-0"} hover:bg-panel-2 ${onOpen ? "cursor-pointer" : ""} ${mobileCards ? card : ""} ${
                   rowClass?.(row) || ""
                 }`}
               >
                 {columns.map((c) => {
                   const content = c.render ? c.render(row) : row[c.key];
                   // The "·" joins two details, so the first one showing has none.
-                  const leadsMeta = c.mobile === "meta" && content !== "—" && !metaShown;
-                  if (leadsMeta) metaShown = true;
+                  const leadsMeta = c.mobile in metaRow && content !== "—" && !metaShown.has(c.mobile);
+                  if (leadsMeta) metaShown.add(c.mobile);
                   const labelled = mobileCards && c.header && (!compact || !MOBILE_SHOWN.has(c.mobile));
                   return (
                     <td
                       key={c.key}
-                      data-meta={c.mobile === "meta" ? "" : undefined}
+                      data-meta={c.mobile in metaRow ? "" : undefined}
                       // An empty detail on a phone card is just "· —" noise.
-                      className={`${cellClass(c, expanded)} ${leadsMeta ? "max-sm:before:content-none!" : ""} ${mobileCards && c.mobile === "meta" && content === "—" ? "max-sm:hidden!" : ""}`}
+                      className={`${cellClass(c, expanded)} ${leadsMeta ? "max-sm:before:content-none!" : ""} ${mobileCards && c.mobile in metaRow && content === "—" ? "max-sm:hidden!" : ""}`}
                     >
-                      {labelled && <span className="shrink-0 text-xs font-medium uppercase text-muted sm:hidden">{t(c.header)}</span>}
+                      {labelled && <span className="shrink-0 text-[13px] font-medium text-muted sm:hidden">{t(c.header)}</span>}
                       {labelled ? (
-                        <span className="min-w-0 text-right sm:contents">{content}</span>
+                        <span className="min-w-0 text-end sm:contents">{content}</span>
                       ) : content}
                     </td>
                   );
                 })}
                 {/* Ends the first line so the meta cells start a new one. */}
                 {compact && <td aria-hidden="true" className="order-3 basis-full sm:hidden" />}
+                {compact && metaKeys[1].length > 0 && <td aria-hidden="true" className="order-7 basis-full sm:hidden" />}
                 {hasDetail && (
                   <>
                     <td className={`order-5 sm:hidden ${hasAction ? "" : "ms-auto"}`}>
@@ -706,20 +723,8 @@ export function Async({ data, error, loading, reload, children, empty, testId, m
   return children(data);
 }
 
-/**
- * Centred dialog over a scrim. Escape and a backdrop click both close it, and
- * focus moves inside on open so a keyboard user is not left behind on the page.
- *
- * `footer` is pinned below the scrolling body: a stepper's Back/Next must stay
- * reachable when the step is taller than the viewport.
- */
-/** Panel widths. `wide` is for dialogs that browse a list rather than confirm
- *  one thing -- the asset picker scrolls a market catalog and 32rem left it
- *  showing roughly three rows. */
-const MODAL_WIDTHS = { default: "max-w-lg", wide: "max-w-3xl" };
-
-export function Modal({ title, subtitle, onClose, children, footer, testId, size = "default", keepOnBackdrop = false }) {
-  const t = useT();
+/** Focus, Escape, Tab trap and scroll lock for anything drawn over the page. */
+function useDialog(onClose) {
   const panel = useRef(null);
   // Read through a ref so the effect below runs once per opening. Keyed on
   // `onClose`, it re-ran whenever a caller passed a fresh arrow -- every render
@@ -781,6 +786,25 @@ export function Modal({ title, subtitle, onClose, children, footer, testId, size
     };
   }, []);
 
+  return panel;
+}
+
+/**
+ * Centred dialog over a scrim. Escape and a backdrop click both close it, and
+ * focus moves inside on open so a keyboard user is not left behind on the page.
+ *
+ * `footer` is pinned below the scrolling body: a stepper's Back/Next must stay
+ * reachable when the step is taller than the viewport.
+ */
+/** Panel widths. `wide` is for dialogs that browse a list rather than confirm
+ *  one thing -- the asset picker scrolls a market catalog and 32rem left it
+ *  showing roughly three rows. */
+const MODAL_WIDTHS = { default: "max-w-lg", wide: "max-w-3xl" };
+
+export function Modal({ title, subtitle, onClose, children, footer, testId, size = "default", keepOnBackdrop = false }) {
+  const t = useT();
+  const panel = useDialog(onClose);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-4 sm:items-center"
@@ -811,6 +835,36 @@ export function Modal({ title, subtitle, onClose, children, footer, testId, size
             {footer}
           </footer>
         )}
+      </div>
+    </div>
+  );
+}
+
+/** One item's detail over the page: from the end side, or the full width of a phone. */
+export function Drawer({ title, subtitle, onClose, children, testId }) {
+  const t = useT();
+  const panel = useDialog(onClose);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/60"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t(title)}
+        data-testid={testId}
+        className="flex h-full w-full max-w-md flex-col border-s border-border bg-panel shadow-2xl"
+      >
+        <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
+          <div className="min-w-0">
+            <h2 className="text-[17px] font-bold"><bdi>{t(title)}</bdi></h2>
+            {subtitle && <p className="mt-0.5 text-sm text-muted">{t(subtitle)}</p>}
+          </div>
+          <Button onClick={onClose} aria-label={t("Close")} data-testid={testId ? `${testId}-close` : undefined}>✕</Button>
+        </header>
+        <div className="flex-1 overflow-y-auto px-5 py-4">{children}</div>
       </div>
     </div>
   );

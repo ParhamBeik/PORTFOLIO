@@ -15,14 +15,19 @@
  * pass, and the recorded call count is what proves the pass happened rather
  * than silently short-circuiting.
  */
-import { render, cleanup } from "@testing-library/react";
+import { act, render, cleanup, screen } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   AreaTrend,
   CountTrend,
   Donut,
+  growthStep,
+  HoldingsMap,
+  MiniTrend,
   MultiLineTrend,
+  placeEndLabels,
+  squarify,
   StackedShareTrend,
   StackedStatusBar,
 } from "./charts.jsx";
@@ -152,6 +157,81 @@ describe("every chart wrapper completes a real render pass", () => {
 
   it.each(cases)("%s draws", (_name, element) => {
     expect(drew(element)).toBeGreaterThan(0);
+  });
+});
+
+describe("named line ends", () => {
+  it("draws the names beside the lines instead of a legend", () => {
+    expect(drew(
+      <MultiLineTrend
+        endLabels
+        zeroLine
+        data={[{ x: "2026-01-01", you: 0, gold: 0 }, { x: "2026-02-01", you: 0.1, gold: 0.11 }]}
+        series={[{ key: "you", name: "You", color: "#111111", width: 3.5 }, { key: "gold", name: "Gold", color: "#c08f1f" }]}
+      />,
+    )).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("chart-end-label").map((el) => el.textContent)).toEqual(["You", "Gold"]);
+  });
+
+  it("keeps names 18px apart and inside the plot, wherever the lines end", () => {
+    for (const wanted of [[100, 101, 102, 103], [12, 12, 12], [299, 300, 300, 298, 300]]) {
+      const ys = placeEndLabels(wanted, { bottom: 300 }).map((p) => p.y).sort((a, b) => a - b);
+      ys.slice(1).forEach((y, i) => expect(y - ys[i]).toBeGreaterThanOrEqual(18));
+      expect(ys[0]).toBeGreaterThanOrEqual(12);
+      expect(ys.at(-1)).toBeLessThanOrEqual(300);
+    }
+  });
+});
+
+describe("the holdings map", () => {
+  it("gives every tile an area in step with its value, inside the box", () => {
+    const tiles = squarify([5, 3, 1, 1].map((value, key) => ({ key, value })), { x: 0, y: 0, w: 200, h: 100 });
+    for (const d of tiles) {
+      expect(d.w * d.h).toBeCloseTo((d.value / 10) * 20000, 4);
+      expect(d.x + d.w).toBeLessThanOrEqual(200.001);
+      expect(d.y + d.h).toBeLessThanOrEqual(100.001);
+    }
+  });
+
+  it("colours a change by its share of the period's limit, and a missing one flat", () => {
+    expect([0.0005, 0.005, 0.015, 0.03, -0.005, -0.015, -0.2, null, undefined].map((c) => growthStep(c, 0.03)))
+      .toEqual(["flat", "up-1", "up-2", "up-3", "down-1", "down-2", "down-3", "flat", "flat"]);
+  });
+
+  it("speaks each tile's name, change and value", () => {
+    render(
+      <HoldingsMap
+        limit={0.03}
+        groups={[{ key: "Gold", name: "Gold", items: [
+          { key: "a", name: "Coin", value: 3, valueText: "3M", change: 0.02, trend: [1, 2, 3] },
+          { key: "b", name: "Bar", value: 1, valueText: "1M", change: null, trend: [] },
+        ] }]}
+      />,
+    );
+    const [coin, bar] = screen.getAllByTestId("map-tile");
+    expect(coin.getAttribute("aria-label").replace(/[\u2066-\u2069]/g, "")).toBe("Coin, +2%, 3M");
+    expect(bar.getAttribute("aria-label")).toContain("—");
+  });
+});
+
+describe("the small trend line", () => {
+  it("breaks at a missing point instead of falling to zero", () => {
+    const { container } = render(<MiniTrend points={[1, 2, null, 2, 3]} />);
+    expect(container.querySelector("path").getAttribute("d").match(/M/g)).toHaveLength(2);
+  });
+});
+
+describe("the theme button", () => {
+  it("repaints a chart that is already on screen", async () => {
+    const { setTheme } = await import("../theme.js");
+    drew(<AreaTrend data={[{ x: "2026-01-01", y: 1 }, { x: "2026-01-02", y: 2 }]} />);
+    const before = drawCalls;
+    act(() => setTheme("light"));
+    try {
+      expect(drawCalls).toBeGreaterThan(before);
+    } finally {
+      act(() => setTheme("system"));
+    }
   });
 });
 
