@@ -291,7 +291,7 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
             data-testid="auth-toggle-login"
             onClick={() => switchMode("login")}
             className={`min-h-9 rounded-md px-3 text-sm font-medium transition-colors sm:min-h-7 ${
-              mode === "login" ? "bg-panel text-text shadow-[0_0_0_1px_var(--c-border),0_1px_2px_rgb(0_0_0/0.08)]" : "text-muted hover:text-text"
+              mode === "login" ? "bg-panel text-text ring-1 ring-inset ring-border" : "text-muted hover:text-text"
             }`}
           >
             {t("Sign in")}
@@ -304,7 +304,7 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
               data-testid="auth-toggle-register"
               onClick={() => switchMode("signup")}
               className={`min-h-9 rounded-md px-3 text-sm font-medium transition-colors sm:min-h-7 ${
-                mode === "signup" ? "bg-panel text-text shadow-[0_0_0_1px_var(--c-border),0_1px_2px_rgb(0_0_0/0.08)]" : "text-muted hover:text-text"
+                mode === "signup" ? "bg-panel text-text ring-1 ring-inset ring-border" : "text-muted hover:text-text"
               }`}
             >
               {t("Create account")}

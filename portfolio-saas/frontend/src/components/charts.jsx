@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 // module added to the `registerEcharts()` call below or it silently renders
 // blank. Aliased on import because echarts names it `use`, which every React
 // linter reads as a hook called at module scope.
-import { graphic, init, use as registerEcharts } from "echarts/core";
+import { init, use as registerEcharts } from "echarts/core";
 import { BarChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
 import {
   GridComponent,
@@ -15,8 +15,9 @@ import {
   VisualMapComponent,
 } from "echarts/components";
 import { CanvasRenderer } from "echarts/renderers";
-import { useT } from "../i18n.js";
-import { compactAxisDigits, date, dateTime, dateTick, money, moneyCompact, pct, toman, tomanCompact, trendAxisTick } from "../format.js";
+import { localDigits, useLang, useT } from "../i18n.js";
+import { useTheme } from "../theme.js";
+import { compactAxisDigits, date, dateTime, dateTick, money, moneyCompact, pct, toman, tomanCompact, trendAxisTick, signedPct, unitPrice } from "../format.js";
 
 registerEcharts([
   BarChart, HeatmapChart, LineChart, PieChart, ScatterChart,
@@ -35,8 +36,8 @@ registerEcharts([
 // ECharts cannot: it parses colors to compute hover/emphasis shades, and
 // `var(--c-s1)` is not parseable, so a canvas would render it black. Every
 // component therefore resolves tokens to hex through `useChartTokens`, which
-// re-reads them when the OS colour scheme flips. That listener is what replaces
-// the free re-theming SVG gave us for nothing.
+// re-reads them when the colours change. That is what replaces the free
+// re-theming SVG gives for nothing.
 
 export const SERIES = ["var(--c-s1)", "var(--c-s2)", "var(--c-s3)", "var(--c-s4)",
   "var(--c-s5)", "var(--c-s6)", "var(--c-s7)", "var(--c-s8)"];
@@ -76,12 +77,17 @@ function resolveColor(value, styles) {
 }
 
 /**
- * Palette resolved to hex, re-resolved when the OS colour scheme changes.
+ * Palette resolved to hex, re-resolved when the colours change: the OS setting,
+ * or the theme button in the header, which the media query never hears about.
+ * A language switch hands back a fresh object too, so every chart redraws its
+ * dates and digits.
  *
  * index.css ships DIFFERENT steps per mode rather than flipping one set, so a
  * cached dark hex would be wrong in light mode, not merely dimmer.
  */
 export function useChartTokens() {
+  const { resolved } = useTheme();
+  const lang = useLang();
   const read = () => {
     if (typeof window === "undefined") return null;
     const styles = getComputedStyle(document.documentElement);
@@ -97,6 +103,8 @@ export function useChartTokens() {
       text: resolveColor("var(--c-text)", styles),
       surface: resolveColor("var(--c-panel)", styles),
       border: resolveColor("var(--c-border)", styles),
+      // A canvas cannot inherit a font; it has to be told the page's.
+      font: getComputedStyle(document.body).fontFamily || "sans-serif",
       resolve: (value) => resolveColor(value, styles),
     };
   };
@@ -110,8 +118,16 @@ export function useChartTokens() {
     // Custom properties are only readable after the stylesheet applies, which
     // can land after first paint on a cold load.
     onChange();
-    return () => query.removeEventListener("change", onChange);
-  }, []);
+    // Text drawn before the web font arrived keeps the fallback until redrawn.
+    let live = true;
+    if (document.fonts && document.fonts.status !== "loaded") {
+      document.fonts.ready.then(() => live && onChange());
+    }
+    return () => {
+      live = false;
+      query.removeEventListener("change", onChange);
+    };
+  }, [resolved, lang]);
 
   return tokens;
 }
@@ -276,6 +292,7 @@ function seriesExtent(data, keys) {
   let hi = -Infinity;
   for (const row of data || []) {
     for (const key of keys) {
+      if (row[key] == null) continue; // `Number(null)` is 0, as in `extent`
       const v = Number(row[key]);
       if (!Number.isFinite(v)) continue;
       lo = Math.min(lo, v);
@@ -288,14 +305,14 @@ function seriesExtent(data, keys) {
 /** Shared axis/grid/tooltip chrome so every chart reads as one system. */
 function chrome(t) {
   return {
-    textStyle: { fontFamily: "inherit" },
+    textStyle: { fontFamily: t.font },
     grid: { top: 16, right: 16, bottom: 8, left: 8, containLabel: true },
     tooltipBase: {
       backgroundColor: t.surface,
       borderColor: t.border,
       borderWidth: 1,
       padding: [8, 10],
-      textStyle: { color: t.text, fontSize: 12 },
+      textStyle: { color: t.text, fontSize: 12, fontFamily: t.font },
       // Capped, so a long portfolio name cannot make the box wider than a
       // phone: `confine` keeps a box inside the chart only if it fits there.
       extraCssText: "border-radius:8px;max-width:min(320px,calc(100vw - 32px));white-space:normal;",
@@ -307,12 +324,12 @@ function chrome(t) {
     categoryAxis: {
       axisLine: { lineStyle: { color: t.axis } },
       axisTick: { show: false },
-      axisLabel: { color: t.muted, fontSize: 11 },
+      axisLabel: { color: t.muted, fontSize: 12 },
     },
     valueAxis: {
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: t.muted, fontSize: 11 },
+      axisLabel: { color: t.muted, fontSize: 12 },
       splitLine: { lineStyle: { color: t.grid } },
     },
     legend: (t2 = t) => ({
@@ -395,14 +412,16 @@ function header(label, t) {
  * `basis` says which currency `data.y` is already denominated in. The server
  * converts the points and used to leave the label behind, so a portfolio
  * switched to USD drew dollars against a Toman axis under a "T" tooltip.
+ * `currency` ("rial" / "toman") is for one unit's price instead of money held.
  */
-export function AreaTrend({ data, height = 260, label = "Portfolio value over time", longTicks, basis = "nominal_toman" }) {
+export function AreaTrend({ data, height = 260, label = "Portfolio value over time", longTicks, basis = "nominal_toman", color = "var(--c-asset-you)", currency }) {
   const t = useChartTokens();
   const option = useMemo(() => {
     if (!t) return null;
     const c = chrome(t);
     const [lo, hi] = extent(data);
     const { min, max, interval } = niceAxis(...moneyTrendDomain(lo, hi));
+    const ink = t.resolve(color);
     return {
       ...c,
       grid: { ...c.grid, top: 12, right: 12 },
@@ -410,7 +429,7 @@ export function AreaTrend({ data, height = 260, label = "Portfolio value over ti
         trigger: "axis",
         ...c.tooltipBase,
         axisPointer: { type: "line", lineStyle: { color: t.axis, type: "dashed" } },
-        formatter: (p) => header(date(p[0].axisValue), t) + tipRows(p, t, (v) => money(v, basis)),
+        formatter: (p) => header(date(p[0].axisValue), t) + tipRows(p, t, (v) => (currency ? unitPrice(v, currency) : money(v, basis))),
       },
       xAxis: {
         type: "category",
@@ -427,35 +446,33 @@ export function AreaTrend({ data, height = 260, label = "Portfolio value over ti
       series: [{
         type: "line",
         name: "Value",
-        smooth: true,
         showSymbol: false,
         symbolSize: 8,
         // A day with no value is a break in the line, never a dive to zero.
         data: (data || []).map((d) => (d.y == null ? null : Number(d.y))),
-        lineStyle: { width: 2, color: t.series[0] },
-        itemStyle: { color: t.series[0], borderColor: t.surface, borderWidth: 2 },
-        areaStyle: {
-          color: new graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: t.series[0] + "59" },
-            { offset: 1, color: t.series[0] + "00" },
-          ]),
-        },
+        lineStyle: { width: 2.5, color: ink },
+        itemStyle: { color: ink, borderColor: t.surface, borderWidth: 2 },
+        areaStyle: { color: ink, opacity: 0.05 },
       }],
       animation: false,
     };
-  }, [data, t, longTicks, basis]);
+  }, [data, t, longTicks, basis, color, currency]);
 
   return <EChart option={option} height={height} label={label} />;
 }
 
 /**
- * Several portfolio net-worth series on one axis.
- * `series` = [{ key, name }], `data` = [{ x, [key]: number }].
- */
-/**
+ * Several series on one axis.
+ * `series` = [{ key, name, color?, width? }], `data` = [{ x, [key]: number }].
+ * A series without a colour takes the next one of the palette, by position.
+ *
  * `formatValue` / `formatAxis` default to Toman because most callers plot money.
  * Rebased-to-100 series are not money, and printing "۱۰۰ ت" on an index axis
  * says the portfolio is worth a hundred Tomans.
+ *
+ * `endLabels` writes each name at the end of its own line and drops the legend,
+ * for charts whose colours cannot be told apart by every reader. `zeroLine`
+ * draws the no-change line. `formatX` is for an x that is not a date.
  */
 export function MultiLineTrend({
   series,
@@ -465,31 +482,41 @@ export function MultiLineTrend({
   longTicks,
   formatValue = toman,
   formatAxis = tomanCompact,
+  formatX,
+  endLabels = false,
+  zeroLine = false,
+  testId,
 }) {
   const t = useChartTokens();
+  const { min, max, interval } = useMemo(() => {
+    const [lo, hi] = seriesExtent(data, (series || []).map((s) => s.key));
+    return niceAxis(...moneyTrendDomain(lo, hi));
+  }, [series, data]);
   const option = useMemo(() => {
     if (!t) return null;
     const c = chrome(t);
-    const keys = (series || []).map((s) => s.key);
-    const [lo, hi] = seriesExtent(data, keys);
-    const { min, max, interval } = niceAxis(...moneyTrendDomain(lo, hi));
+    const ink = (s, i) => t.resolve(s.color || SERIES[i % SERIES.length]);
     return {
       ...c,
-      grid: { ...c.grid, bottom: 28 },
+      // With names at the line ends the plot area is fixed, because the names are
+      // placed from it (`EndLabels`).
+      grid: endLabels
+        ? { top: PLOT.top, bottom: PLOT.bottom, left: 52, right: END_LABEL_WIDTH, containLabel: false }
+        : { ...c.grid, bottom: 28 },
       tooltip: {
         trigger: "axis",
         ...c.tooltipBase,
         axisPointer: { type: "line", lineStyle: { color: t.axis, type: "dashed" } },
-        formatter: (p) => header(date(p[0].axisValue), t) + tipRows(p, t, (v) => formatValue(v)),
+        formatter: (p) => header((formatX || date)(p[0].axisValue), t) + tipRows(p, t, (v) => formatValue(v)),
       },
-      legend: c.legend(),
+      legend: endLabels ? undefined : c.legend(),
       xAxis: {
         type: "category",
         boundaryGap: false,
         data: (data || []).map((d) => d.x),
         ...c.categoryAxis,
         axisLabel: { ...c.categoryAxis.axisLabel, hideOverlap: true,
-          formatter: (v) => dateTick(v, longTicks) },
+          formatter: (v) => (formatX ? formatX(v) : dateTick(v, longTicks)) },
       },
       yAxis: {
         type: "value", min, max, interval, ...c.valueAxis,
@@ -497,27 +524,284 @@ export function MultiLineTrend({
         // distinct; a caller's own formatter is used as given.
         axisLabel: {
           ...c.valueAxis.axisLabel,
-          formatter: formatAxis === tomanCompact ? (v) => tomanCompact(v, compactAxisDigits(max, interval)) : formatAxis,
+          formatter: formatAxis === tomanCompact ? (v) => tomanCompact(v, compactAxisDigits(max, interval)) : (v) => formatAxis(v, interval),
         },
       },
       series: (series || []).map((s, i) => ({
         type: "line",
         name: s.name,
-        smooth: true,
         showSymbol: false,
         symbolSize: 8,
         data: (data || []).map((d) => {
-          const v = Number(d[s.key]);
+          const v = d[s.key] == null ? NaN : Number(d[s.key]);
           return Number.isFinite(v) ? v : null;
         }),
-        lineStyle: { width: 2, color: t.series[i % t.series.length] },
-        itemStyle: { color: t.series[i % t.series.length], borderColor: t.surface, borderWidth: 2 },
+        lineStyle: { width: s.width || 2, color: ink(s, i) },
+        itemStyle: { color: ink(s, i), borderColor: t.surface, borderWidth: 2 },
+        z: s.width > 2 ? 3 : 2,
+        markLine: zeroLine && i === 0 ? {
+          silent: true,
+          symbol: "none",
+          label: { show: false },
+          lineStyle: { color: t.muted, type: "solid", width: 1 },
+          data: [{ yAxis: 0 }],
+        } : undefined,
       })),
       animation: false,
     };
-  }, [series, data, t, longTicks, formatValue, formatAxis]);
+  }, [series, data, t, longTicks, formatValue, formatAxis, formatX, endLabels, zeroLine, min, max, interval]);
 
-  return <EChart option={option} height={height} label={label} />;
+  const chart = <EChart option={option} height={height} label={label} testId={testId} />;
+  if (!endLabels) return chart;
+  return (
+    // Time runs to the right in both languages, so the names are always there.
+    <div dir="ltr" className="relative">
+      {chart}
+      <EndLabels series={series} data={data} min={min} max={max} height={height} />
+    </div>
+  );
+}
+
+const PLOT = { top: 12, bottom: 28 };
+const END_LABEL_WIDTH = 104;
+const END_LABEL_GAP = 18;
+
+/**
+ * Where each line's name goes: beside its last value, at least `gap` from the
+ * next one, all inside [top, bottom]. Returns the wanted and the given y.
+ */
+export function placeEndLabels(wanted, { gap = END_LABEL_GAP, top = PLOT.top, bottom }) {
+  const rows = wanted.map((y, i) => ({ i, want: y, y })).sort((a, b) => a.want - b.want);
+  // Down the page, pushing each name clear of the one above; then back up from
+  // the bottom edge, so a crowd at the floor does not run off the chart.
+  let last = top - gap;
+  for (const row of rows) { row.y = Math.max(row.y, last + gap); last = row.y; }
+  last = bottom + gap;
+  for (const row of [...rows].reverse()) { row.y = Math.min(row.y, last - gap); last = row.y; }
+  return rows.sort((a, b) => a.i - b.i).map(({ want, y }) => ({ want, y }));
+}
+
+function EndLabels({ series, data, min, max, height }) {
+  const tr = useT();
+  const bottom = height - PLOT.bottom;
+  const ends = (series || []).map((s, i) => {
+    const row = [...(data || [])].reverse().find((d) => d[s.key] != null && Number.isFinite(Number(d[s.key])));
+    if (!row || !(max > min)) return null;
+    const share = (Number(row[s.key]) - min) / (max - min);
+    return { ...s, color: s.color || SERIES[i % SERIES.length], want: bottom - share * (bottom - PLOT.top) };
+  }).filter(Boolean);
+  const placed = placeEndLabels(ends.map((e) => e.want), { bottom });
+  return (
+    <div aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-0" style={{ width: END_LABEL_WIDTH }}>
+      <svg width="16" height={height} className="absolute left-0 top-0">
+        {ends.map((e, i) => (
+          <line key={e.key} x1="1" y1={placed[i].want} x2="13" y2={placed[i].y} style={{ stroke: e.color }} strokeWidth="1.5" />
+        ))}
+      </svg>
+      {ends.map((e, i) => (
+        <span
+          key={e.key}
+          data-testid="chart-end-label"
+          className={`absolute left-4 right-0 truncate text-xs leading-[18px] text-text ${e.width > 2 ? "font-bold" : ""}`}
+          style={{ top: placed[i].y - 9 }}
+        >
+          <bdi>{tr(e.name)}</bdi>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * A small line with no axes, for a table row or a map tile. SVG, because a
+ * table of thirty rows would otherwise start thirty canvases, and because
+ * `currentColor` lets it sit on any tile. A missing point breaks the line.
+ */
+export function MiniTrend({ points, width = 96, height = 28, color = "currentColor", strokeWidth = 1.5, testId }) {
+  const values = (points || []).map((v) => (v == null || !Number.isFinite(Number(v)) ? null : Number(v)));
+  const known = values.filter((v) => v != null);
+  if (known.length < 2) return null;
+  const lo = Math.min(...known);
+  const span = Math.max(...known) - lo;
+  const pad = strokeWidth;
+  let d = "";
+  let pen = "M";
+  values.forEach((v, i) => {
+    if (v == null) { pen = "M"; return; }
+    const x = pad + (i / (values.length - 1)) * (width - 2 * pad);
+    const y = span ? pad + (1 - (v - lo) / span) * (height - 2 * pad) : height / 2;
+    d += `${pen}${x.toFixed(1)} ${y.toFixed(1)}`;
+    pen = "L";
+  });
+  return (
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true" data-testid={testId} className="block">
+      <path d={d} fill="none" stroke={color} strokeWidth={strokeWidth} strokeLinejoin="round" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+/**
+ * Which of the seven growth colours a change gets. `limit` is the change that
+ * earns the full colour; under 2% of it is flat. No change known is flat too,
+ * and the tile says "—".
+ */
+export function growthStep(change, limit) {
+  if (change == null || !Number.isFinite(Number(change))) return "flat";
+  const share = Math.abs(Number(change)) / limit;
+  if (share < 0.02) return "flat";
+  return `${change > 0 ? "up" : "down"}-${share < 0.33 ? 1 : share < 0.62 ? 2 : 3}`;
+}
+
+/** Split a box into tiles whose areas follow `value`, as square as they come. */
+export function squarify(items, box) {
+  const rows = items.filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
+  const total = rows.reduce((sum, d) => sum + d.value, 0);
+  const out = [];
+  let { x, y, w, h } = box;
+  if (!total || w <= 0 || h <= 0) return out;
+  const scale = (w * h) / total;
+  const worst = (row, sum, side) => {
+    const areas = row.map((d) => d.value * scale);
+    const s2 = (sum * scale) ** 2;
+    return Math.max((side ** 2 * Math.max(...areas)) / s2, s2 / (side ** 2 * Math.min(...areas)));
+  };
+  let i = 0;
+  while (i < rows.length) {
+    const side = Math.min(w, h);
+    let row = [rows[i]];
+    let sum = rows[i].value;
+    i += 1;
+    while (i < rows.length && worst([...row, rows[i]], sum + rows[i].value, side) <= worst(row, sum, side)) {
+      row.push(rows[i]);
+      sum += rows[i].value;
+      i += 1;
+    }
+    const depth = side > 0 ? (sum * scale) / side : 0;
+    let along = 0;
+    for (const d of row) {
+      const length = (d.value / sum) * side;
+      out.push(w >= h
+        ? { ...d, x, y: y + along, w: depth, h: length }
+        : { ...d, x: x + along, y, w: length, h: depth });
+      along += length;
+    }
+    if (w >= h) { x += depth; w -= depth; } else { y += depth; h -= depth; }
+  }
+  return out;
+}
+
+const GROUP_HEAD = 22;
+const TILE_GAP = 1.5;
+
+/**
+ * Tiles grouped by asset type: size is value, colour is growth.
+ * `groups` = [{ key, name, items: [{ key, name, value, valueText, change, trend }] }].
+ *
+ * Drawn as buttons, not with ECharts' treemap: a tile has to be reachable by
+ * keyboard, speak its name, change and value, and carry text that follows the
+ * page's language, and none of that exists on a canvas. The layout is the same
+ * squarified one. Colours are CSS variables, so the theme button repaints it.
+ */
+export function HoldingsMap({ groups, limit, height = 410, onSelect, label = "Map of your holdings", testId }) {
+  const tr = useT();
+  const lang = useLang();
+  const host = useRef(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = host.current;
+    if (!el) return undefined;
+    const measure = () => setWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const blocks = useMemo(() => {
+    const sized = (groups || []).map((g) => ({ ...g, value: g.items.reduce((sum, d) => sum + d.value, 0) }));
+    return squarify(sized, { x: 0, y: 0, w: width, h: height }).map((g) => ({
+      ...g,
+      tiles: squarify(g.items, { x: g.x, y: g.y + GROUP_HEAD, w: g.w, h: g.h - GROUP_HEAD }),
+    }));
+  }, [groups, width, height]);
+
+  return (
+    // Left to right in both languages, like the charts; the text in a tile is not.
+    <div ref={host} dir="ltr" role="group" aria-label={tr(label)} data-testid={testId} className="relative w-full overflow-hidden" style={{ height }}>
+      {blocks.map((g) => (
+        <div key={g.key}>
+          <div
+            className="absolute truncate px-0.5 text-[13px] font-medium leading-[22px] text-muted"
+            style={{ left: g.x, top: g.y, width: Math.max(0, g.w - 4) }}
+            title={tr(g.name)}
+            dir={lang === "fa" ? "rtl" : "ltr"}
+          >
+            {g.w > 34 ? tr(g.name) : ""}
+          </div>
+          {g.tiles.map((d) => <Tile key={d.key} d={d} limit={limit} rtl={lang === "fa"} onSelect={onSelect} />)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Tile({ d, limit, rtl, onSelect }) {
+  const w = d.w - TILE_GAP;
+  const h = d.h - TILE_GAP;
+  if (w <= 0 || h <= 0) return null;
+  const small = w < 80 || h < 56;
+  const pad = small ? 4 : 8;
+  const showValue = h > 70 && w > 84;
+  // What is left under the text. The line only ever uses that, so it cannot
+  // cross a word.
+  const textHeight = small ? 32 : 20 + 18 + (showValue ? 18 : 0);
+  const room = h - 2 * pad - textHeight - 4;
+  const step = growthStep(d.change, limit);
+  const change = d.change == null ? "—" : signedPct(d.change);
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect?.(d)}
+      data-testid="map-tile"
+      data-step={step}
+      aria-label={`\u2068${d.name}\u2069, ${change}, ${d.valueText}`}
+      title={`\u2068${d.name}\u2069 · ${change} · ${d.valueText}`}
+      className="absolute flex cursor-pointer flex-col items-stretch justify-start overflow-hidden rounded-md text-start"
+      style={{
+        left: d.x, top: d.y, width: w, height: h, padding: pad,
+        background: `var(--c-map-${step})`, color: `var(--c-map-${step}-text)`,
+      }}
+      dir={rtl ? "rtl" : "ltr"}
+    >
+      {w >= 34 && h >= 22 && (
+        <span className={`truncate ${small ? "text-xs leading-4" : "text-sm font-bold leading-5"}`}><bdi>{d.name}</bdi></span>
+      )}
+      {w >= 40 && h >= 40 && (
+        <span className={`tabular truncate ${small ? "text-xs leading-4" : "text-[13px] font-medium leading-[18px]"}`}>{change}</span>
+      )}
+      {showValue && <span className="tabular truncate text-xs leading-[18px]">{d.valueText}</span>}
+      {room >= 22 && w >= 48 && (
+        <span className="mt-1 block opacity-70" dir="ltr">
+          <MiniTrend points={d.trend} width={w - 2 * pad} height={Math.min(room, 56)} />
+        </span>
+      )}
+    </button>
+  );
+}
+
+const SCALE_STEPS = ["down-3", "down-2", "down-1", "flat", "up-1", "up-2", "up-3"];
+
+/** The map's colour scale with its limits, always red to green, left to right. */
+export function GrowthScale({ limit, testId }) {
+  return (
+    <div dir="ltr" className="flex items-center gap-2 text-xs text-muted" data-testid={testId}>
+      <span className="tabular">{signedPct(-limit)}</span>
+      <span aria-hidden="true" className="flex h-2.5 w-40 overflow-hidden rounded-sm">
+        {SCALE_STEPS.map((step) => <span key={step} className="flex-1" style={{ background: `var(--c-map-${step})` }} />)}
+      </span>
+      <span className="tabular">{signedPct(limit)}</span>
+    </div>
+  );
 }
 
 /**
@@ -630,7 +914,7 @@ export function Donut({ data, height = 260, label = "Allocation breakdown", valu
           name: d.name,
           value: Number(d.value || 0),
           itemStyle: {
-            color: t.series[(d.slot ?? i) % t.series.length],
+            color: d.color ? t.resolve(d.color) : t.series[i % t.series.length],
             // 2px surface ring separates adjacent slices.
             borderColor: t.surface,
             borderWidth: 2,
@@ -689,7 +973,7 @@ export function Donut({ data, height = 260, label = "Allocation breakdown", valu
               <span
                 aria-hidden="true"
                 className="size-2.5 shrink-0 rounded-full"
-                style={{ background: SERIES[(d.slot ?? i) % SERIES.length] }}
+                style={{ background: d.color || SERIES[i % SERIES.length] }}
               />
               <span className="min-w-0 flex-1 truncate text-text">{tr(d.name)}</span>
               <span className="tabular text-muted">{pct(Number(d.value) / total)}</span>
@@ -803,10 +1087,10 @@ function numFmt(v) {
   if (v == null) return "—";
   const n = Number(v);
   if (!Number.isFinite(n)) return "—";
-  if (Math.abs(n) >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
-  if (Math.abs(n) >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
-  if (Math.abs(n) >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
-  return String(Math.round(n));
+  if (Math.abs(n) >= 1e9) return localDigits((n / 1e9).toFixed(1)) + "B";
+  if (Math.abs(n) >= 1e6) return localDigits((n / 1e6).toFixed(1)) + "M";
+  if (Math.abs(n) >= 1e3) return localDigits((n / 1e3).toFixed(1)) + "k";
+  return localDigits(String(Math.round(n)));
 }
 
 /** Stacked counts per category — e.g. complete / partial / failed / not_tried per endpoint. */

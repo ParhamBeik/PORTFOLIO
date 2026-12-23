@@ -106,7 +106,7 @@ export default function OfflinePortfolio({ available, onReconnect, onSignOut }) 
         <section className="rounded-xl border border-border bg-panel p-5">
           <h2 className="font-semibold">{translate("Unlock your saved portfolio")}</h2>
           <p className="my-3 text-sm text-muted">{translate("Use your device screen lock to view the last saved figures.")}</p>
-          <button className="rounded-lg bg-[var(--c-accent-fill)] px-4 py-3 font-medium text-white" disabled={busy} onClick={unlock} data-testid="offline-unlock">
+          <button className="rounded-lg bg-key px-4 py-3 font-medium text-on-key" disabled={busy} onClick={unlock} data-testid="offline-unlock">
             {translate(busy ? "Unlocking…" : "Unlock saved data")}
           </button>
           {error && <p role="alert" className="mt-3 text-sm text-[var(--c-critical-text)]">{error}</p>}

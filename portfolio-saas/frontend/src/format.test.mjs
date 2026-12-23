@@ -12,6 +12,7 @@ import {
   holdingUnitPrice,
   priceStatus,
   pct,
+  tomanCompact,
   pctShare,
   signedPct,
   signedToman,
@@ -111,7 +112,14 @@ test("Persian mode: Jalali dates, Persian digits for counts, context keys", () =
   assert.equal(translate("Step {n} of {of}", "en", { n: 1, of: 5 }), "Step 1 of 5");
   setLang("fa");
   try {
-    assert.equal(date("2026-07-20T08:00:00Z"), "29 تیر 1405");
+    assert.equal(date("2026-07-20T08:00:00Z"), "۲۹ تیر ۱۴۰۵");
+    // Every formatter, not one card: digits, separators, percent, signs.
+    assert.equal(num(1234567.5), "۱٬۲۳۴٬۵۶۷٫۵");
+    assert.equal(pct(0.125), "۱۲٫۵٪");
+    assert.equal(toman(1500000), "\u2066۱٬۵۰۰٬۰۰۰\u00a0T\u2069");
+    assert.equal(signedPct(-0.02), "\u2066-۲٪\u2069");
+    assert.equal(tomanCompact(1500000000), "۱٫۵ میلیارد");
+    assert.equal(num(null), "—");
   } finally {
     setLang("en");
   }

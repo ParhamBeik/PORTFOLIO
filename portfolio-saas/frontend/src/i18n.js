@@ -120,8 +120,21 @@ const CONTEXT = /\|.*$/s;
 // A count dropped into a Persian sentence takes Persian digits ("مرحله ۱ از ۵",
 // not "مرحله 1 از 5"). Only numbers: a string var is already formatted text,
 // such as a Jalali date or an amount with separators, and is left as written.
-const fill = (v, to) =>
-  to === "fa" && typeof v === "number" ? String(v).replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]) : String(v);
+const fill = (v, to) => (typeof v === "number" ? localDigits(String(v), to) : String(v));
+
+/**
+ * Digits, separators and the percent sign of the reader's language: "1,234.5%"
+ * is "۱٬۲۳۴٫۵٪" in Persian. For text on screen only; never for a value a form
+ * will read back. Every formatter in `format.js` ends here.
+ */
+export const localDigits = (text, to = lang) =>
+  to !== "fa" || typeof text !== "string"
+    ? text
+    : text
+      .replace(/(\d),(?=\d)/g, "$1٬")
+      .replace(/(\d)\.(?=\d)/g, "$1٫")
+      .replace(/(\d)%/g, "$1٪")
+      .replace(/\d/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[d]);
 
 /** The current language, for formatters that are not components. */
 export const currentLang = () => lang;

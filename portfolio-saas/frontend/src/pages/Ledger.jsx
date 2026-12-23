@@ -39,6 +39,7 @@ import {
   holdingLabel,
   jalaliDate,
   humanize,
+  num,
   perSqm,
   signedToman,
   toman,
@@ -272,7 +273,7 @@ function kindBadge(row) {
   if (row.is_synthetic) {
     return (
       <Badge variant="warn" title="This holding has no purchase recorded, so it has no cost basis.">
-        {label} — no purchase recorded
+        {translate(label)} — {translate("no purchase recorded")}
       </Badge>
     );
   }
@@ -291,7 +292,7 @@ function kindBadge(row) {
 function quantityCell(row) {
   if (row.is_house) return area(row.area_sqm);
   if (row.quantity == null) return "—";
-  return Number(row.quantity).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return num(row.quantity, 6);
 }
 
 /** What one unit cost: a square meter for a property, one share/gram otherwise. */

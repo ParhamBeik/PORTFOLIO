@@ -425,7 +425,7 @@ export default function Comparison() {
                 <Empty
                   testId="comparison-no-holdings"
                   action={
-                    <Link to="/activity?add=trade" className="inline-flex min-h-10 items-center rounded-md bg-[var(--c-accent-fill)] px-4 text-sm font-medium text-white hover:opacity-90">
+                    <Link to="/activity?add=trade" className="inline-flex min-h-10 items-center rounded-lg bg-key px-4 text-sm font-medium text-on-key hover:opacity-90">
                       {translate("Add something you bought", lang)}
                     </Link>
                   }
