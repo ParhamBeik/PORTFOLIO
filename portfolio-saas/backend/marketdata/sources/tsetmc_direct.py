@@ -317,9 +317,9 @@ def adapt_real_legal(rows: list[dict]) -> list[dict]:
 def _candles(daily_rows, factors=None) -> list[dict]:
     """Traded days as candles, closing on the LAST TRADE (`pDrCotVal`).
 
-    `pClosing` is the exchange's volume-weighted official close. Every candle
-    from the supplier closes on the last trade, so using the other
-    one here changed the closing rule for the days fetched 2026-12-10 to 12-15.
+    `pClosing` is the exchange's volume-weighted official close. The supplier's
+    candles close on the last trade, so using the other one here changed the
+    closing rule for the days fetched 2026-12-10 to 12-15.
     """
     candles = []
     for rec in daily_rows or []:

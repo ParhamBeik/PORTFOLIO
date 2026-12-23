@@ -161,7 +161,9 @@ def test_nightly_check_withdraws_a_spike_the_repair_removed_and_can_flag_it_agai
 
     def verdict():
         nightly_series_validation(symbols=["نمونه"], gold_symbols=[])
-        return RejectedRecord.objects.get(endpoint="series:1d_adj", symbol="نمونه").disposition
+        # Both sides of a lone odd price may be flagged, so read the split day only.
+        return RejectedRecord.objects.get(
+            endpoint="series:1d_adj", symbol="نمونه", date="1405-09-17").disposition
 
     assert verdict() == "quarantined"
     changes = adjustment.stale_candles("نمونه")
@@ -194,11 +196,13 @@ def test_archive_rebases_old_rows_only_when_switched_on(settings, enabled, first
     # Ten later days push the old rows out of the ten-row refresh window.
     later = [exchange_row(20261210 + i, 820, 810, 810) for i in range(10)]
     store("نمونه", [*DIVIDEND, *later], [990, 1010, 808, 820])
-    state = ArchiveFetchState.objects.create(
-        symbol="نمونه", endpoint=ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED)
-    with patch.object(archive, "_tsetmc_daily_rows", return_value=[*DIVIDEND, *later]):
-        archive._fetch_and_ingest(state)
-    assert closes("نمونه")[0] == first
+    # Candles land first, while the raw history still ends at the dividend.
+    for endpoint, expected in (("STOCK_CANDLE_ADJUSTED", 990), ("STOCK_HISTORY_UNADJUSTED", first)):
+        state = ArchiveFetchState.objects.create(
+            symbol="نمونه", endpoint=getattr(ArchiveFetchState.Endpoint, endpoint))
+        with patch.object(archive, "_tsetmc_daily_rows", return_value=[*DIVIDEND, *later]):
+            archive._fetch_and_ingest(state)
+        assert closes("نمونه")[0] == expected
     assert len(closes("نمونه")) == 14
 
 
