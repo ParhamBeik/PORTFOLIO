@@ -47,6 +47,7 @@ mkdir -p "${work}/backend" "${work}/frontend"
 sed -e "s/portfolio\.example\.com/${domain}/g" \
     -e 's/^EMAIL_HOST=.*/EMAIL_HOST=localhost/' \
     -e 's/^\(ARCHIVE_WORKER_ENABLED\|CODAL_WORKER_ENABLED\|CODAL_DISCOVERY_ENABLED\)=.*/\1=0/' \
+    -e "s/^DJANGO_SECRET_KEY=.*/DJANGO_SECRET_KEY=$(openssl rand -hex 40)/" \
     -e '/^GAPGPT_CONFIG_HOST_FILE=/d' -e '/^\(BRS_API_KEY\|TSETMC_API_KEY\)=/d' \
     "${source_dir}/.env.production.example" >"${work}/.env.production"
 cat >>"${work}/.env.production" <<'E2'
