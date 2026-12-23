@@ -6,18 +6,18 @@ test.describe("dashboard", () => {
     await requireLogin(page, test);
   });
 
-  test("loads hero / trend / allocation / holdings panels", async ({ page }) => {
+  test("loads the worth bar and every section", async ({ page }) => {
     // New accounts land on onboarding — soft-skip rather than fail CI.
     if (await page.getByTestId("onboarding-card").isVisible().catch(() => false)) {
       test.skip(true, "account has no holdings (onboarding)");
     }
 
     await page.getByTestId("nav-home").click();
-    // `.first()`: both testids are present once the hero renders, and an `.or()`
-    // that matches two elements is a strict-mode violation, not a pass.
-    await expect
-      .soft(page.getByTestId("dashboard-hero").or(page.getByTestId("dashboard-total")).first())
-      .toBeVisible({ timeout: 20000 });
+    await expect.soft(page.getByTestId("worth-toman")).toHaveText(/\d/, { timeout: 20000 });
+    await expect.soft(page.getByTestId("home-market")).toBeVisible();
+    await expect.soft(page.getByTestId("home-map")).toBeVisible();
+    await expect.soft(page.getByTestId("home-attention")).toBeVisible();
+    await expect.soft(page.getByTestId("dashboard-performance")).toBeVisible();
 
     await expect.soft(page.getByTestId("dashboard-trend")).toBeVisible();
     await expect.soft(page.getByTestId("dashboard-allocation")).toBeVisible();
@@ -37,24 +37,22 @@ test.describe("dashboard", () => {
     }
   });
 
-  test("benchmark range tabs match nominal windows", async ({ page }) => {
+  test("each comparison period asks for its own window", async ({ page }) => {
     if (await page.getByTestId("onboarding-card").isVisible().catch(() => false)) {
       test.skip(true, "account has no holdings (onboarding)");
     }
     await page.getByTestId("nav-home").click();
-    await expect(page.getByTestId("dashboard-trend-basis")).toBeVisible({ timeout: 20000 });
-    await clickTab(page, "dashboard-trend-basis", "benchmarks");
-    await expect(page.getByTestId("dashboard-trend-tabs")).toBeVisible();
+    await expect(page.getByTestId("home-market-period")).toBeVisible({ timeout: 20000 });
 
-    for (const value of ["30", "90", "365", "all"]) {
+    for (const [value, window] of [["30", "30"], ["90", "90"], ["day", "1"]]) {
       const answered = page.waitForResponse(
-        (r) => r.url().includes("/api/analytics/benchmarks/") && r.url().includes(`window=${value}`),
+        (r) => r.url().includes("/api/analytics/benchmarks/") && r.url().endsWith(`window=${window}`),
         { timeout: 30000 },
       );
-      const ok = await clickTab(page, "dashboard-trend-tabs", value);
-      expect.soft(ok, `benchmark tab ${value}`).toBeTruthy();
+      const ok = await clickTab(page, "home-market-period", value);
+      expect.soft(ok, `comparison tab ${value}`).toBeTruthy();
       const response = await answered;
-      expect.soft(response.ok(), `benchmark ${value} response`).toBeTruthy();
+      expect.soft(response.ok(), `comparison ${value} response`).toBeTruthy();
     }
   });
 

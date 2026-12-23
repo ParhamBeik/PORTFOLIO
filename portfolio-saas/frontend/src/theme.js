@@ -34,7 +34,7 @@ export function applyTheme(mode = currentMode) {
   const effective = resolveTheme(mode);
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", effective === "light" ? "#f6f8fa" : "#0b0e14");
+    meta.setAttribute("content", effective === "light" ? "#f4f5f7" : "#0e1116");
   }
 }
 

@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from ..models import Account, Holding, LedgerEntry, Liability, Price, Snapshot, Transaction
 from ..services import get_latest_prices, value_account, value_user
 from ..services.catalog import resolve_asset_key
+from ..services.changes import holding_changes
 from ..services.valuation import (
     FX_CARRY_DAYS,
     HIDDEN_ADJUSTMENT_MAX_DAYS,
@@ -211,6 +212,19 @@ class ValuationView(APIView):
             # and its currency describing the same thing.
             valuation["basis"] = "nominal_toman"
         return Response(valuation)
+
+
+class HoldingChangesView(APIView):
+    """How much each holding moved, and what that did to the total.
+
+    One answer for every holding and all four periods, optionally scoped to one
+    portfolio via `?account=`. Always Toman: see `services/changes.py`.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(holding_changes(request.user, _scope(request)))
 
 
 class AccountValuationView(APIView):

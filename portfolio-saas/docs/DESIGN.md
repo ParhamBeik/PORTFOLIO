@@ -6,8 +6,9 @@ signed-in main page (Home) first; every later page follows it.
 
 The approved drawing is a [private page](https://claude.ai/artifact/1SoujWXaC3iwckUoz2Eroj)
 that Parham can open. A builder does not need it: every size, colour and rule is written
-here. Its numbers are made up. Nothing here is built yet. Where the text says **new**, the
-app or API does not have it today.
+here. Its numbers are made up. **Built:** Home, the worth bar, the colours, the type and the
+shared cards. Not built: the Bitcoin line, loan due dates, filings and price targets
+(section 7), and the redesign of the other pages (section 12).
 
 **The idea in one line:** a calm, professional overview with clearly separated cards, where
 the total is always on screen and the pictures (one chart, one map) carry the information.
@@ -161,21 +162,26 @@ A strip in card colour across the full page width, directly under the header.
 
 ## 6. Home, section by section
 
-Order: worth bar, market comparison, map, then attention beside money split, then holdings.
+Order (Parham, 2026-12-23): worth bar, market comparison, net worth over time, map, attention
+beside money split, holdings, performance and cost.
 
 ### 6.1 Your portfolio against the market · سبد شما در برابر بازار
 
 - **Shows:** a line chart beside a table (1.25 to 1 in width).
-- **Periods:** Today, 1 month, 3 months, 1 year. Opens on 1 year.
+- **Periods:** Today, 1 month, 3 months, 1 year, All. Opens on 1 year.
+- **All** (همه) runs from the day tracking began here, 30 days at least. The subtitle names
+  that first day ("Since 7 Mordad 1405"), because All can be shorter than 1 year.
 - **Lines:** you, 18k gold, Emami coin, dollar, euro, stock index, Bitcoin. Gold, dollar and
   index are on at first; a checkbox in the table row switches a line.
 - **Table,** sorted by growth: asset, growth, a small bar, and "Your lead" (شما در برابر آن)
   in points. Your own row is highlighted and bold.
 - **Subtitle:** one sentence with the answer, such as "Over 1 year: 6 points ahead of gold,
   21 ahead of the dollar".
-- **Today's API:** `GET /api/analytics/benchmarks/?window=30|90|365` gives you, Emami coin,
-  dollar and index, all starting at 100. Growth is `value / 100 - 1`.
-- **Missing:** see 1, 2 and 3 in section 7.
+- **API:** `GET /api/analytics/benchmarks/?window=1|30|90|365|all`. Its longer windows open a few
+  days early, so `pages/home/growth.js` starts each line on the last day at or before N days
+  ago, as the holdings do. A line runs to the last daily close and the holdings to the newest
+  price, so gold can read 68.6% here and 67.9% there; the card says so.
+- **Missing:** Bitcoin (2 in section 7).
 - **Say on the card:** your line is today's holdings carried back in time, without
   property. It is not the history of your total.
 
@@ -185,10 +191,10 @@ Order: worth bar, market comparison, map, then attention beside money split, the
   Beside it, "What changed the total?" (چه چیزی کل را تغییر داد؟): the six largest effects,
   one line for the others, and the sum, with bars going left for a fall and right for a
   rise.
-- **Periods:** the same four. Opens on Today.
+- **Periods:** Today, 1 month, 3 months, 1 year (no All). Opens on Today.
 - **House:** off at first, because it would cover the map. A checkbox adds it.
-- **Today's API:** `items` of `GET /api/valuation/` give name, type and value.
-- **Missing:** the change of each holding (4 in section 7).
+- **API:** `items` of `GET /api/valuation/` give name, type and value;
+  `GET /api/valuation/changes/` gives the change and the effect of each holding.
 - **Effect of a holding:** `value now - value now / (1 + change)`. It is the effect of prices
   on what you hold now, so buying more does not count as a gain. For Today, the sum has to
   equal the amount in the worth bar.
@@ -224,7 +230,7 @@ Ship the first three. Never show an item the server cannot prove.
 - **Opens:** a row or a map tile opens the detail drawer. Escape closes it and focus returns.
 - **Today's API:** the valuation gives name, amount, unit price and value.
   `holdingUnitPrice` in `format.js` already handles Rial, property and small prices.
-- **Missing:** today, 1 year and the trend (4). Do not call `/api/prices/history/` once per
+- Today, 1 year and the trend come from `GET /api/valuation/changes/`. Do not call `/api/prices/history/` once per
   row; it answers for one asset at a time and is right for the drawer.
 - A price the user typed shows "—" for today.
 
@@ -237,10 +243,13 @@ Do not delete these without Parham's word.
 | New shares card | an item in 6.3 |
 | Debts and excluded assets | a closed line under Holdings |
 | Market open / closed, link to Data health | one small line at the foot of the page |
-| Net worth over time | its own card under Holdings, until Parham decides |
-| Performance and cost | the same |
+| Net worth over time | its own card, directly after the market comparison (Parham, 2026-12-23) |
+| Net worth "vs markets" view | gone: the market comparison above it answers the same question |
+| Performance and cost | its own card at the bottom, under Holdings (Parham, 2026-12-23) |
 
 ## 7. What the server has to add
+
+Done: 0, 1, 3 and 4. Open: 2, 5, 6 and 7.
 
 | # | Gap | Detail |
 |---|---|---|
@@ -262,23 +271,26 @@ Do not delete these without Parham's word.
 - Today for the total is the sum over holdings, at today's amounts. Do not subtract two
   snapshots: money you added would look like a gain.
 
-Order: 0, 4 and 1 first. With those, Home works apart from the Today comparison, the
-Bitcoin line and three attention items. Until a line exists, leave it out of the table.
+Until a line exists, leave it out of the table.
 
 ## 8. Charts and the map
 
-All drawing goes through `components/charts.jsx`. **New** wrappers: a treemap, and a small
-trend line. The treemap must also be registered at the top of that file, or it draws nothing.
+All drawing goes through `components/charts.jsx`. The map (`HoldingsMap`)
+lays its tiles out itself and draws them as real buttons, not on an echarts canvas, because a
+canvas tile cannot take focus or speak its label. `MiniTrend` is the small trend line.
 
 **Lines**
 
 - You: 3.5 px. Others: 1.8 px. Straight, not smoothed, no dots.
+- In Persian, an axis over half a year or longer names months («مهر») where they begin, with
+  the year on a second line under the first name and where it changes. Three names on a phone,
+  seven elsewhere (`monthTicks` in `format.js`). English keeps "2026-03".
 - One percent axis, about five grid lines, the zero line in `--c-muted`.
 - The name stands at the end of its line, at least 18 px from the next, joined by a short
   line if it had to move. The names replace the legend.
 - Height 330 px (250 on a phone). A pointer or finger shows all values for that day.
-- `MultiLineTrend` takes colours by position, smooths lines and draws a legend. Give it a
-  colour and a width per line; do not write a second line chart.
+- `MultiLineTrend` takes a colour and a width per line, and `endLabels` for the names; do not
+  write a second line chart.
 
 **Map**
 
@@ -297,8 +309,8 @@ trend line. The treemap must also be registered at the top of that file, or it d
 **Always:** the chart has its table and the map has the holdings table, so nothing exists
 only as a picture. No entry animation.
 
-**Check before building:** `useChartTokens` follows the device's light / dark setting only.
-From the code, the theme button in the header does not repaint charts already on screen.
+The theme button repaints charts already on screen; `charts.spec.jsx` and the layout sweep
+both hold that.
 
 ## 9. Tables
 
@@ -320,8 +332,10 @@ From the code, the theme button in the header does not repaint charts already on
 - The layout mirrors. Use `start` / `end` spacing, never left / right.
 - Charts and the map run left to right in both languages; time goes to the right. Text
   inside a tile follows its language.
-- Amounts, signs, percent and currency marks stay together as one left-to-right piece. The
-  helpers in `format.js` do this already.
+- Amounts, signs, percent and currency marks stay together as one piece. The helpers in
+  `format.js` do this already.
+- Toman is the word «تومان» after the number («۱٬۵۰۰ تومان»), in tables too; Rial is ﷼. Both
+  come from `iranian` in `format.js`. English says T.
 - The drawing uses **Persian digits** (۱۲۳) in Persian. The app prints Latin digits
   everywhere today. Change it once in `format.js`, for every page, never on one card.
 - Large amounts use «میلیون» and «میلیارد», not M and B. Dates use the Persian calendar.

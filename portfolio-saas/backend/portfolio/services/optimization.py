@@ -27,11 +27,11 @@ from decimal import Decimal
 
 import numpy as np
 import pandas as pd
-import cvxpy as cp
 from django.core.cache import cache
-from pypfopt import EfficientFrontier, HRPOpt
-from sklearn.covariance import LedoitWolf
 
+# cvxpy, pypfopt and scikit-learn are imported where they are used, never here.
+# Every Celery process loads this module (through the URLconf), and most never
+# solve anything. The API loads them at start-up instead: config/asgi.py.
 from .classification import HARD_ASSET_SLEEVE, asset_class_map, class_totals
 from .deflator import normalize_basis
 from .returns import (
@@ -194,6 +194,8 @@ def _resolve_sleeves(
 
 def _shrunk_covariance(returns: pd.DataFrame) -> pd.DataFrame:
     """Ledoit-Wolf shrunk covariance of daily returns (DataFrame, daily scale)."""
+    from sklearn.covariance import LedoitWolf
+
     complete = returns.dropna(how="any")
     if complete.empty:
         raise UniverseTooSmall([])
@@ -303,6 +305,8 @@ def _add_ef_constraints(
     max_weight_per_correlation_cluster: float,
     sleeves: list[dict] | None = None,
 ) -> None:
+    import cvxpy as cp
+
     for cls, cap in max_weight_per_class.items():
         idx = [i for i, k in enumerate(columns) if class_map.get(k) == cls]
         if idx and cap < 1.0:
@@ -789,6 +793,8 @@ def _max_sharpe(
     degraded: list[str] | None = None,
     **kwargs,
 ) -> dict[str, float]:
+    from pypfopt import EfficientFrontier
+
     # `mu_daily` carries the ESTIMATED mean (shrunk / Black-Litterman). Falling
     # back to the raw sample mean here would silently undo the estimator that
     # the caller chose, so the fallback exists only for direct callers that
@@ -886,6 +892,8 @@ def _efficient_risk(
     set is simply not binding, and `efficient_risk` returns the max-return
     corner on its own.
     """
+    from pypfopt import EfficientFrontier
+
     target = kwargs.get("target_volatility")
     if not target or float(target) <= 0:
         raise SolverError(
@@ -986,6 +994,8 @@ def _min_volatility(
     degraded: list[str] | None = None,
     **kwargs,
 ) -> dict[str, float]:
+    from pypfopt import EfficientFrontier
+
     # min-vol never reads mu -- it is a pure covariance problem, which is why it
     # is the most defensible scenario on this page. EfficientFrontier still
     # requires the argument, so pass whatever the caller estimated.
@@ -1073,6 +1083,8 @@ def _risk_parity(
     and the problem is DCP-compliant in cvxpy. Caps enforced post-hoc since the
     barrier formulation doesn't accept linear inequality caps cleanly.
     """
+    import cvxpy as cp
+
     corr_clusters = kwargs.get("correlation_clusters") or []
     max_cluster = float(kwargs.get("max_weight_per_correlation_cluster", 1.0))
     sleeves = kwargs.get("sleeves") or []
@@ -1146,6 +1158,8 @@ def _hrp(
     degraded: list[str] | None = None,
     **kwargs,
 ) -> dict[str, float]:
+    from pypfopt import HRPOpt
+
     corr_clusters = kwargs.get("correlation_clusters") or []
     max_cluster = float(kwargs.get("max_weight_per_correlation_cluster", 1.0))
     sleeves = kwargs.get("sleeves") or []
@@ -2082,6 +2096,8 @@ def resample_weights(
 
 
 def _solve_ef_min_vol(mu, S, cap, risk_free_annual=RISK_FREE_RATE_ANNUAL):
+    from pypfopt import EfficientFrontier
+
     last_exc = None
     for solver in ["CLARABEL", "SCS", "OSQP"]:
         try:
@@ -2098,6 +2114,8 @@ def _solve_ef_min_vol(mu, S, cap, risk_free_annual=RISK_FREE_RATE_ANNUAL):
 
 
 def _solve_ef_max_sharpe(mu, S, cap, risk_free_annual=RISK_FREE_RATE_ANNUAL):
+    from pypfopt import EfficientFrontier
+
     last_exc = None
     for solver in ["CLARABEL", "SCS", "OSQP"]:
         try:
@@ -2133,6 +2151,8 @@ def _efficient_frontier(
     must pass the held universe, or the frontier is drawn over the whole catalog
     while the chart caption promises the user's own assets.
     """
+    from pypfopt import EfficientFrontier
+
     from portfolio.services.returns import normalize_as_of
     as_of_dt = normalize_as_of(as_of)
     import jdatetime

@@ -388,6 +388,42 @@ class ShellScripts(Case):
             self.assertIn("SKIP_EXPORT 2026-11", result.stderr)
         self.assertIn("export-failed|monthly export for 2026-11", self.alerts.read_text())
 
+    def images(self, listed):
+        """A docker that lists `listed` (created, name, tag, id) and logs what it is told to do."""
+        log = self.tmp / "docker.log"
+        log.write_text("")
+        (self.tmp / "images").write_text("".join("\t".join(row) + "\n" for row in listed))
+        (self.bin / "docker").write_text(f"""#!/bin/bash
+echo "$*" >>{log}
+case "$1 $2" in
+  "create --pull") echo "held-$4" ;;
+  "images --format") cat {self.tmp}/images ;;
+  "image inspect") [[ "$3" != *frontend:two ]] ;;  # a name the prune took
+esac
+""")
+        return lambda: log.read_text().splitlines()
+
+    def test_the_weekly_clean_up_keeps_what_a_roll_back_needs(self):
+        app, site = "ghcr.io/parhambeik/portfolio-backend", "ghcr.io/parhambeik/portfolio-frontend"
+        log = self.images([
+            ("2026-12-01", app, "one", "a1"), ("2026-12-03", app, "three", "a3"), ("2026-12-02", app, "two", "a2"),
+            # The site did not change in the last two releases: one image, two tags.
+            ("2026-12-02", site, "three", "s2"), ("2026-12-02", site, "two", "s2"), ("2026-12-01", site, "one", "s1"),
+            ("2026-12-01", "local/portfolio-deps", "x", "d1"), ("2026-12-01", "postgres", "16", "p1"),
+        ])
+        for tool in ("journalctl", "apt-get", "find"):
+            (self.bin / tool).write_text("#!/bin/bash\n")
+        for tool in self.bin.iterdir():
+            tool.chmod(0o755)
+        self.assertEqual(self.run_script(HOST / "vps-self-optimize.sh").returncode, 0)
+        steps = log()
+        held = [s.split()[3] for s in steps if s.startswith("create")]
+        self.assertEqual(sorted(held), ["a2", "a3", "d1", "s1", "s2"])
+        prune = steps.index("image prune -a --filter until=72h -f")
+        self.assertTrue(all(steps.index(s) < prune for s in steps if s.startswith("create")))
+        self.assertEqual([s for s in steps if s.startswith("tag")], [f"tag s2 {site}:two"])
+        self.assertGreater(steps.index("rm -v " + " ".join(f"held-{i}" for i in held)), prune)
+
     def test_drift_check_sees_a_changed_file_and_hides_its_content(self):
         folder = self.tmp / "host"
         shutil.copytree(HOST, folder)

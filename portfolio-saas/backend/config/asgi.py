@@ -11,6 +11,12 @@ application = get_asgi_application()
 # worker boots, not inside the first request it serves. Django resolves it
 # lazily, so every worker recycle (`--max-requests`) used to hand ~1.5 s of
 # imports to whichever user's request arrived first.
+#
+# The last three are named here because the optimizer imports them inside its
+# functions, which keeps them out of the Celery processes.
 from django.urls import get_resolver  # noqa: E402
 
 get_resolver().url_patterns
+import sklearn.covariance  # noqa: E402, F401
+import cvxpy  # noqa: E402, F401
+import pypfopt  # noqa: E402, F401

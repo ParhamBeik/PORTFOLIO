@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* Served from our own origin: the security header allows no font host. */
+@import "@fontsource-variable/vazirmatn";
 
 .native-app body {
   padding-top: env(safe-area-inset-top);
@@ -23,8 +25,9 @@
 
 /* Design tokens.
  *
- * Dark is the default; light swaps in from the OS preference. There is no
- * toggle, so every value lives in exactly one place and `@theme inline` below
+ * Dark is the default; light comes from the OS preference or the theme button,
+ * so the light values are written twice: change both, plus `src/theme.js` and
+ * `index.html` and `@theme inline` below
  * republishes them as Tailwind utilities (bg-panel, text-muted, ...).
  *
  * The eight series colors are the validated categorical palette from the
@@ -37,12 +40,12 @@
 :root {
   color-scheme: dark;
 
-  --c-bg: #0b0e14;
-  --c-panel: #12161f;
-  --c-panel-2: #1a1f2b;
-  --c-border: #232936;
-  --c-text: #e6edf3;
-  --c-muted: #8b96a8;
+  --c-bg: #0e1116;
+  --c-panel: #161b22;
+  --c-panel-2: #1f2630;
+  --c-border: #29303a;
+  --c-text: #e9edf2;
+  --c-muted: #98a2b0;
   --c-accent: #3987e5;
 
   /* Status. Reserved — never reused as a series color, always paired with a
@@ -63,11 +66,11 @@
   --c-serious: #ec835a;
   --c-critical: #d03b3b;
 
-  --c-good-text: #0ca30c;
+  --c-good-text: #5cc296;
   --c-warn-text: #fab219;
   --c-serious-text: #ec835a;
-  --c-critical-text: #d96262;
-  --c-accent-text: #3c89e5;
+  --c-critical-text: #ec8d85;
+  --c-accent-text: #4a93e8;
 
   /* Solid fills that carry WHITE text — the primary and success buttons, and
    * the active tab. White on the display accent was 3.64:1, which is the main
@@ -76,7 +79,7 @@
   --c-accent-fill: #1d73dc;
   --c-good-fill: #0a880a;
 
-  --c-grid: #2c313c;
+  --c-grid: #29303a;
   --c-axis: #3a4150;
 
   --c-s1: #3987e5;
@@ -87,18 +90,46 @@
   --c-s6: #008300;
   --c-s7: #9085e9;
   --c-s8: #e66767;
+
+  /* The main button, one fixed colour per asset, and the seven growth steps of
+   * the holdings map. Asset colours fail the colour-blind check, so one never
+   * stands alone and is never used for text (docs/DESIGN.md section 2). */
+  --c-key: #e9edf2;
+  --c-on-key: #10151c;
+  --c-asset-you: #f4f6f8;
+  --c-asset-gold: #d9ab45;
+  --c-asset-coin: #e8cf94;
+  --c-asset-cash: #58b3b8;
+  --c-asset-euro: #7fa3dc;
+  --c-asset-stock: #a094d8;
+  --c-asset-crypto: #d685a8;
+  --c-asset-house: #6b8fc9;
+  --c-map-up-3: #28805a;
+  --c-map-up-3-text: #ffffff;
+  --c-map-up-2: #235c45;
+  --c-map-up-2-text: #ffffff;
+  --c-map-up-1: #1f3f34;
+  --c-map-up-1-text: #ffffff;
+  --c-map-flat: #2a313b;
+  --c-map-flat-text: #ffffff;
+  --c-map-down-1: #45292b;
+  --c-map-down-1-text: #ffffff;
+  --c-map-down-2: #6f3335;
+  --c-map-down-2-text: #ffffff;
+  --c-map-down-3: #a8433f;
+  --c-map-down-3-text: #ffffff;
 }
 
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
     color-scheme: light;
 
-    --c-bg: #f6f8fa;
+    --c-bg: #f4f5f7;
     --c-panel: #ffffff;
-    --c-panel-2: #f0f3f6;
-    --c-border: #d8dee4;
-    --c-text: #1f2328;
-    --c-muted: #59636e;
+    --c-panel-2: #f1f3f5;
+    --c-border: #dfe3e8;
+    --c-text: #161b22;
+    --c-muted: #5b6472;
     --c-accent: #2a78d6;
 
     --c-good: #0ca30c;
@@ -108,16 +139,16 @@
 
     /* Light mode is where the text variants matter most: amber on white is
      * 1.72:1, which is barely a color at all. Darkened, same hue. */
-    --c-good-text: #097f09;
+    --c-good-text: #1d7a50;
     --c-warn-text: #926403;
     --c-serious-text: #bf4516;
-    --c-critical-text: #cd3131;
+    --c-critical-text: #b03a32;
     --c-accent-text: #266dc4;
 
     --c-accent-fill: #1d73dc;
     --c-good-fill: #0a880a;
 
-    --c-grid: #e6eaef;
+    --c-grid: #dfe3e8;
     --c-axis: #c3cad3;
 
     --c-s1: #2a78d6;
@@ -128,18 +159,43 @@
     --c-s6: #008300;
     --c-s7: #4a3aa7;
     --c-s8: #e34948;
+
+    --c-key: #1d2632;
+    --c-on-key: #ffffff;
+    --c-asset-you: #161b22;
+    --c-asset-gold: #c08f1f;
+    --c-asset-coin: #8d5f0c;
+    --c-asset-cash: #3f979d;
+    --c-asset-euro: #4f78b8;
+    --c-asset-stock: #8a7cc0;
+    --c-asset-crypto: #bd6a8f;
+    --c-asset-house: #6b8fc9;
+    --c-map-up-3: #2a8259;
+    --c-map-up-3-text: #ffffff;
+    --c-map-up-2: #8cc5a8;
+    --c-map-up-2-text: #10201a;
+    --c-map-up-1: #d5e9de;
+    --c-map-up-1-text: #161b22;
+    --c-map-flat: #e3e6ea;
+    --c-map-flat-text: #161b22;
+    --c-map-down-1: #f3dbd8;
+    --c-map-down-1-text: #161b22;
+    --c-map-down-2: #e2a29b;
+    --c-map-down-2-text: #10201a;
+    --c-map-down-3: #b4443b;
+    --c-map-down-3-text: #ffffff;
   }
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
 
-  --c-bg: #f6f8fa;
+  --c-bg: #f4f5f7;
   --c-panel: #ffffff;
-  --c-panel-2: #f0f3f6;
-  --c-border: #d8dee4;
-  --c-text: #1f2328;
-  --c-muted: #59636e;
+  --c-panel-2: #f1f3f5;
+  --c-border: #dfe3e8;
+  --c-text: #161b22;
+  --c-muted: #5b6472;
   --c-accent: #2a78d6;
 
   --c-good: #0ca30c;
@@ -147,16 +203,16 @@
   --c-serious: #ec835a;
   --c-critical: #d03b3b;
 
-  --c-good-text: #097f09;
+  --c-good-text: #1d7a50;
   --c-warn-text: #926403;
   --c-serious-text: #bf4516;
-  --c-critical-text: #cd3131;
+  --c-critical-text: #b03a32;
   --c-accent-text: #266dc4;
 
   --c-accent-fill: #1d73dc;
   --c-good-fill: #0a880a;
 
-  --c-grid: #e6eaef;
+  --c-grid: #dfe3e8;
   --c-axis: #c3cad3;
 
   --c-s1: #2a78d6;
@@ -167,6 +223,31 @@
   --c-s6: #008300;
   --c-s7: #4a3aa7;
   --c-s8: #e34948;
+
+  --c-key: #1d2632;
+  --c-on-key: #ffffff;
+  --c-asset-you: #161b22;
+  --c-asset-gold: #c08f1f;
+  --c-asset-coin: #8d5f0c;
+  --c-asset-cash: #3f979d;
+  --c-asset-euro: #4f78b8;
+  --c-asset-stock: #8a7cc0;
+  --c-asset-crypto: #bd6a8f;
+  --c-asset-house: #6b8fc9;
+  --c-map-up-3: #2a8259;
+  --c-map-up-3-text: #ffffff;
+  --c-map-up-2: #8cc5a8;
+  --c-map-up-2-text: #10201a;
+  --c-map-up-1: #d5e9de;
+  --c-map-up-1-text: #161b22;
+  --c-map-flat: #e3e6ea;
+  --c-map-flat-text: #161b22;
+  --c-map-down-1: #f3dbd8;
+  --c-map-down-1-text: #161b22;
+  --c-map-down-2: #e2a29b;
+  --c-map-down-2-text: #10201a;
+  --c-map-down-3: #b4443b;
+  --c-map-down-3-text: #ffffff;
 }
 
 @theme inline {
@@ -188,7 +269,10 @@
   --color-serious: var(--c-serious-text);
   --color-critical: var(--c-critical-text);
 
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-key: var(--c-key);
+  --color-on-key: var(--c-on-key);
+
+  --font-sans: "Vazirmatn Variable", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
 }
 
 html,
@@ -199,38 +283,9 @@ body,
 
 body {
   background-color: var(--c-bg);
-  background-image:
-    radial-gradient(ellipse 80% 45% at 50% -12%, color-mix(in srgb, var(--c-accent) 12%, transparent), transparent 68%),
-    radial-gradient(ellipse 45% 30% at 88% 4%, color-mix(in srgb, var(--c-s3) 7%, transparent), transparent 70%);
-  background-attachment: fixed;
   color: var(--c-text);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Vazirmatn Variable", system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
   -webkit-font-smoothing: antialiased;
-}
-
-/* Obsidian Fintech bento surfaces */
-.surface-card {
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 6%, transparent),
-    0 1px 2px color-mix(in srgb, #000000 18%, transparent),
-    0 8px 24px -16px color-mix(in srgb, #000000 32%, transparent);
-  transition: border-color 0.18s ease, box-shadow 0.2s ease;
-}
-
-.surface-card:hover {
-  border-color: color-mix(in srgb, var(--c-accent) 26%, var(--c-border));
-}
-
-.hero-bento {
-  position: relative;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--c-accent) 26%, var(--c-border));
-  background:
-    radial-gradient(ellipse 75% 90% at 100% -15%, color-mix(in srgb, var(--c-accent) 14%, transparent), transparent 65%),
-    var(--c-panel);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 8%, transparent),
-    0 10px 30px -18px color-mix(in srgb, #000000 45%, transparent);
 }
 
 /* Shimmer skeletons */
@@ -271,7 +326,7 @@ body {
 .weight-bar-fill {
   height: 100%;
   border-radius: 9999px;
-  background: linear-gradient(90deg, var(--c-accent), var(--c-s3));
+  background: var(--c-muted);
 }
 
 /* Columns of figures must align vertically; standalone hero numbers keep the
@@ -286,11 +341,25 @@ table,
   outline-offset: 2px;
 }
 
-/* App header — frosted glass toolbar with button-like nav and controls. */
+/* App header. It scrolls away; the worth bar under it is what stays. */
 .app-header {
-  background: color-mix(in srgb, var(--c-panel) 84%, transparent);
-  backdrop-filter: blur(16px) saturate(150%);
-  box-shadow: 0 1px 0 color-mix(in srgb, var(--c-border) 70%, transparent);
+  background: var(--c-panel);
+}
+
+/* Whatever a link or the keyboard scrolls to must stop below the worth bar. */
+html {
+  scroll-padding-top: 6rem;
+}
+
+/* The heights are fixed, so nothing moves when the figures arrive. */
+.worth-bar {
+  min-height: 4.875rem;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-bottom: 1px solid var(--c-border);
+  background: var(--c-panel);
+  box-shadow: 0 1px 6px #0000000d;
 }
 
 /* Hidden below `sm`, set here and not by `hidden sm:inline-flex`: a component
@@ -613,9 +682,8 @@ table,
   border-radius: 9999px;
   font-size: 1.5rem;
   line-height: 1;
-  color: #fff;
-  background: var(--c-accent-fill);
-  box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
+  color: var(--c-on-key);
+  background: var(--c-key);
 }
 /* Keep the last row of content and the footer clear of the fixed bar. */
 body:has(.app-bottom-tabs) {
@@ -628,13 +696,6 @@ body:has(.app-bottom-tabs) {
   body:has(.app-bottom-tabs) {
     padding-bottom: 0;
   }
-}
-
-/* Persian. System UI fonts render Persian unevenly on Windows; Tahoma is
-   on every Windows and macOS install and is the conventional fallback. Numbers
-   stay tabular so columns still line up when the script flips. */
-:root[dir="rtl"] body {
-  font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif;
 }
 
 /* In Persian the layout runs right to left, but a run of text should take

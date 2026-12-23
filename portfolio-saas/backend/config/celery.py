@@ -6,11 +6,13 @@ pub/sub to every SSE client. The schedule is static (version-controlled) rather
 than DB-backed; a single beat instance is plenty for v1 and the scheduler stays
 swappable if that changes.
 """
+import gc
 import os
+import sys
 from zoneinfo import ZoneInfo
 
 from celery import Celery
-from celery.signals import before_task_publish, task_prerun
+from celery.signals import before_task_publish, task_prerun, worker_before_create_process
 from celery.schedules import crontab
 from django.conf import settings
 
@@ -20,10 +22,15 @@ app = Celery("portfolio")
 TEHRAN = ZoneInfo("Asia/Tehran")
 # Read all CELERY_* settings from Django settings.
 app.config_from_object("django.conf:settings", namespace="CELERY")
-# Discover tasks.py in each installed app (portfolio.tasks, marketdata.tasks).
-# Every task lives in one of those two modules; there is no second discovery pass.
-app.autodiscover_tasks()
-import marketdata.burst_probes  # noqa: F401 -- not in tasks.py; beat must register it
+# Beat only sends task names, on the schedule below. It runs none of them, so it
+# does not load them: they bring pandas and the whole URLconf with them.
+if "beat" in sys.argv[1:]:
+    os.environ.setdefault("CELERY_SKIP_CHECKS", "1")  # Django's checks load the URLconf
+else:
+    # Discover tasks.py in each installed app (portfolio.tasks, marketdata.tasks).
+    # Every task lives in one of those two modules; there is no second discovery pass.
+    app.autodiscover_tasks()
+    import marketdata.burst_probes  # noqa: F401 -- not in tasks.py
 
 # Global reliability defaults. Per-task retry policy (autoretry_for) belongs in
 # the individual tasks (e.g. portfolio/tasks.py), not here.
@@ -300,6 +307,12 @@ if settings.CODAL_ENABLED:
         "schedule": 120.0,
     }
 
+# Nobody reads a scheduled task's result. Beat has to say so itself: without the
+# task classes it cannot read `ignore_result` from them, and Redis would keep an
+# hour of results.
+for _entry in app.conf.beat_schedule.values():
+    _entry["options"] = {"ignore_result": True, **_entry.get("options", {})}
+
 
 @before_task_publish.connect
 def attach_request_id(headers=None, **kwargs):
@@ -326,3 +339,18 @@ def restore_request_id(task=None, **kwargs):
         import sentry_sdk
 
         sentry_sdk.set_tag("request_id", request_id)
+
+
+@worker_before_create_process.connect
+def share_memory_with_children(**kwargs):
+    """Let the forked workers share what the parent loaded.
+
+    Python's clean-up passes write to every object they visit, and a page that is
+    written to stops being shared, so each child ended up with its own copy of the
+    whole app (about 80 MB, now 40). Frozen objects are not visited.
+
+    Once only: children are replaced all day, and freezing again would keep
+    whatever garbage the parent holds at that moment for ever.
+    """
+    if not gc.get_freeze_count():
+        gc.freeze()

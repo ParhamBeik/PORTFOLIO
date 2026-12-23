@@ -39,6 +39,7 @@ import {
   holdingLabel,
   jalaliDate,
   humanize,
+  num,
   perSqm,
   signedToman,
   toman,
@@ -272,7 +273,7 @@ function kindBadge(row) {
   if (row.is_synthetic) {
     return (
       <Badge variant="warn" title="This holding has no purchase recorded, so it has no cost basis.">
-        {label} — no purchase recorded
+        {translate(label)} — {translate("no purchase recorded")}
       </Badge>
     );
   }
@@ -291,7 +292,7 @@ function kindBadge(row) {
 function quantityCell(row) {
   if (row.is_house) return area(row.area_sqm);
   if (row.quantity == null) return "—";
-  return Number(row.quantity).toLocaleString("en-US", { maximumFractionDigits: 6 });
+  return num(row.quantity, 6);
 }
 
 /** What one unit cost: a square meter for a property, one share/gram otherwise. */
@@ -725,9 +726,10 @@ export default function Ledger() {
       key: "portfolio",
       header: "Portfolio",
       mobile: "meta",
-      // One line: a long portfolio name stood every row three lines tall.
+      // One line: a long portfolio name stood every row three lines tall. Narrower
+      // on a laptop, where «تومان» on three amounts pushed Remove off the edge.
       render: (r) => (
-        <span dir="auto" className="inline-block max-w-[12rem] truncate align-bottom" title={r.account_name || ""}>
+        <span dir="auto" className="inline-block max-w-[12rem] sm:max-w-[7rem] 2xl:max-w-[12rem] truncate align-bottom" title={r.account_name || ""}>
           {r.account_name || "—"}
         </span>
       ),

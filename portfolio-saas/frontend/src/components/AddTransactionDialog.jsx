@@ -35,7 +35,7 @@ import {
   Modal,
   Select,
 } from "./ui.jsx";
-import { area, catalogLabel, isolate, isWholeUnit, nativeName, perSqm, toman } from "../format.js";
+import { area, catalogLabel, isolate, isWholeUnit, nativeName, num, perSqm, toman } from "../format.js";
 import { jalaliLabel, toJalali } from "../jalali.js";
 import { QUANTITY_MIN, positive, quantityError, validQuantity } from "../quantity.js";
 
@@ -102,7 +102,7 @@ const stepsFor = (isCashMove) =>
     ? ["category", "action", "amount", "review"]
     : ["category", "asset", "action", "amount", "review"];
 
-const count = (n) => n.toLocaleString("en-US", { maximumFractionDigits: 6 });
+const count = (n) => num(n, 6);
 
 /** A big, obvious choice tile — the step-1 and step-3 control. */
 function Choice({ label, hint, title, selected, onClick, testId, disabled = false }) {
@@ -400,7 +400,7 @@ export default function AddTransactionDialog({
       if (held > 0) {
         return t("Add {q} {name} you already owned — {total} in all, as of {when}.", {
           q: form.quantity, name, when: asOf,
-          total: (held + Number(form.quantity || 0)).toLocaleString("en-US", { maximumFractionDigits: 6 }),
+          total: num(held + Number(form.quantity || 0), 6),
         });
       }
       return t("Record that you already hold {q} {name} — as of {when}.", { q: form.quantity, name, when: asOf });
@@ -414,7 +414,7 @@ export default function AddTransactionDialog({
     if (priceIsMine && price) {
       // "now" reads as a time, not a date: "at the market price for that
       // date — now" was the sentence this used to print for the commonest case.
-      Object.assign(vars, { price: Number(price).toLocaleString(), unit: t(priceUnitLabel), total: toman(lineTotal) });
+      Object.assign(vars, { price: num(price, 6), unit: t(priceUnitLabel), total: toman(lineTotal) });
       return t(today ? "{verb} {q} {name} at {price} {unit} each — {total}." : "{verb} {q} {name} on {when} at {price} {unit} each — {total}.", vars);
     }
     return t(today ? "{verb} {q} {name} at today's market price." : "{verb} {q} {name} on {when} at that day's market price.", vars);
@@ -604,7 +604,7 @@ export default function AddTransactionDialog({
               <span data-testid="add-transaction-owned">
                 {/* Named, so step 3 onward still says which asset this is. */}
                 {" · "}<bdi>{catalogLabel(asset || picked || {})}</bdi>
-                {" · "}{t("you hold {n}", { n: Number(holding?.quantity || 0).toLocaleString() })}
+                {" · "}{t("you hold {n}", { n: num(holding?.quantity || 0, 6) })}
               </span>
             )}
           </p>

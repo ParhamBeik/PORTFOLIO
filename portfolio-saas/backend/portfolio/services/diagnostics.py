@@ -15,7 +15,6 @@ from decimal import Decimal
 
 import numpy as np
 import pandas as pd
-from sklearn.covariance import LedoitWolf
 
 from portfolio.services import value_user
 from . import diversification
@@ -323,6 +322,8 @@ def annualized_cov(
     volatility reported beside it instead of coming from a second,
     independently-built panel.
     """
+    from sklearn.covariance import LedoitWolf  # not at the top: see optimization.py
+
     cols = [key for key in weights if key in returns.columns]
     if len(cols) < 2:
         return None

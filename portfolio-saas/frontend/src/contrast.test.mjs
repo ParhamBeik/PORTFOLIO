@@ -138,6 +138,18 @@ test("no text twin is drawn over a tint of its own colour", () => {
 for (const mode of ["dark", "light"]) {
   const t = tokens(mode);
 
+  test(`${mode}: the main button and every map step carry their own text`, () => {
+    const pairs = [["--c-key", "--c-on-key"]];
+    for (const step of ["up-3", "up-2", "up-1", "flat", "down-1", "down-2", "down-3"]) {
+      pairs.push([`--c-map-${step}`, `--c-map-${step}-text`]);
+    }
+    for (const [fill, text] of pairs) {
+      assert.ok(t[fill] && t[text], `${fill} or ${text} is not defined`);
+      const ratio = contrast(t[fill], t[text]);
+      assert.ok(ratio >= AA, `${text} on ${fill} is ${ratio.toFixed(2)}:1`);
+    }
+  });
+
   test(`${mode}: badge borders separate the chip from what it sits on`, () => {
     // A badge whose background matches its surface is defined by its border
     // alone, so that border has to hold the 3:1 non-text bar of WCAG 1.4.11.
@@ -207,3 +219,14 @@ for (const mode of ["dark", "light"]) {
     );
   });
 }
+
+// Light is written twice, for the OS setting and for the theme button. One copy
+// edited alone gives two different light modes.
+test("both copies of the light palette are the same", () => {
+  const read = (from, to) => Object.fromEntries(
+    [...css.slice(css.indexOf(from), css.indexOf(to)).matchAll(/(--c-[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})/g)].map((m) => [m[1], m[2]]),
+  );
+  const media = read("@media (prefers-color-scheme: light)", ':root[data-theme="light"] {');
+  assert.ok(Object.keys(media).length > 30);
+  assert.deepEqual(read(':root[data-theme="light"] {', "@theme inline {"), media);
+});

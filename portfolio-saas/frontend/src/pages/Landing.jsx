@@ -63,12 +63,12 @@ function NetWorth() {
       <div className="tabular text-3xl font-semibold sm:text-4xl">{money(TOTAL)}</div>
       <ul className="mt-4 space-y-2 text-sm">
         {ALLOCATION.map((slice) => (
-          <li key={slice.slot} className="grid grid-cols-[6rem_1fr_3rem] items-center gap-3">
-            <span>{t(ALLOCATION_NAMES[slice.slot])}</span>
+          <li key={slice.key} className="grid grid-cols-[6rem_1fr_3rem] items-center gap-3">
+            <span>{t(CLASS_NAMES[slice.key])}</span>
             <span className="h-2 overflow-hidden rounded-full bg-panel-2" aria-hidden="true">
               <span
                 className="block h-full rounded-full"
-                style={{ width: `${(slice.value / TOTAL) * 100}%`, backgroundColor: `var(--c-s${slice.slot + 1})` }}
+                style={{ width: `${(slice.value / TOTAL) * 100}%`, backgroundColor: slice.color }}
               />
             </span>
             <span className="tabular text-end text-muted">{pctShare(slice.value / TOTAL, 0)}</span>
@@ -80,8 +80,8 @@ function NetWorth() {
 }
 
 // `allocationByClass` names its groups when this module loads; the page can
-// change language after that, so the name is looked up by slot on each render.
-const ALLOCATION_NAMES = ["Gold", "Cash", "Stock", "Crypto", "Real Estate"];
+// change language after that, so the name is looked up by key on each render.
+const CLASS_NAMES = { Gold: "Gold", Cash: "Cash", Stock: "Stock", Crypto: "Crypto", "Real Estate": "Real Estate" };
 
 function Prices() {
   const t = useT();

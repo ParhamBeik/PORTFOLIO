@@ -725,6 +725,10 @@ export const valuation = (account = null, basis = null) => {
 // an account id -> that portfolio's per-account snapshot series.
 // `includeReal` asks a nominal series to carry its inflation-adjusted twin
 // (`data.real`), so the "vs inflation" view needs no second request.
+/** Each holding's change over a day, 30, 90 and 365 days, and the totals of it. */
+export const valuationChanges = (account = null) =>
+  api(`/api/valuation/changes/${account ? `?account=${account}` : ""}`);
+
 export const snapshots = (days = 30, account = null, basis = null, { includeReal = false } = {}) => {
   let url = `/api/snapshots/?days=${days}`;
   if (account) url += `&${accountParam(account)}`;

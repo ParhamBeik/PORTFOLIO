@@ -12,6 +12,8 @@ import { QuotaWallets } from "./Ops.jsx";
 // Mock API endpoints called by Dashboard
 vi.mock("../api.js", () => ({
   valuation: vi.fn(),
+  valuationChanges: vi.fn(),
+  priceHistory: vi.fn(),
   snapshots: vi.fn(),
   getPerformance: vi.fn(),
   accountDataQuality: vi.fn(),
@@ -37,6 +39,11 @@ vi.mock("../api.js", () => ({
 vi.mock("../components/charts.jsx", () => ({
   AreaTrend: () => <div data-testid="chart-area-trend" />,
   Donut: () => <div data-testid="chart-donut" />,
+  MiniTrend: () => <svg />,
+  GrowthScale: () => null,
+  HoldingsMap: ({ groups, onSelect }) => groups.flatMap((g) => g.items).map((d) => (
+    <button key={d.key} data-testid="map-tile" onClick={() => onSelect(d)}>{d.name} {d.change}</button>
+  )),
   MultiLineTrend: () => <div data-testid="chart-multi-line-trend" />,
   STATUS_COLOR: { good: "#3fb950", warn: "#d29922", critical: "#f85149" },
   useChartTokens: () => ({
@@ -65,10 +72,16 @@ vi.mock("../components/PortfolioContext.jsx", () => ({
 }));
 
 import * as api from "../api.js";
+import { date } from "../format.js";
+import { WorthProvider } from "../components/Worth.jsx";
+
+const Home = () => <MemoryRouter><WorthProvider><Dashboard /></WorthProvider></MemoryRouter>;
 
 describe("Page Rendering Tests", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    api.valuationChanges.mockResolvedValue({ assets: {}, holdings: [], totals: {} });
+    api.benchmarks.mockResolvedValue({ series: [], unavailable: [] });
   });
 
   it("does not call a hand-valued house a price that isn't live", async () => {
@@ -88,7 +101,7 @@ describe("Page Rendering Tests", () => {
     api.listLiabilities.mockResolvedValue([]);
     api.accountDataQuality.mockResolvedValue({ quality_status: "complete", assets: [] });
 
-    render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    render(<Home />);
 
     await screen.findByTestId("dashboard-holdings");
     expect(screen.queryByTestId("dashboard-stale-banner")).toBeNull();
@@ -100,7 +113,7 @@ describe("Page Rendering Tests", () => {
     api.getPerformance.mockResolvedValue({});
     api.listLiabilities.mockResolvedValue([]);
     api.accountDataQuality.mockResolvedValue({ quality_status: "complete", assets: [] });
-    render(<MemoryRouter><Dashboard /></MemoryRouter>);
+    render(<Home />);
     const rows = await screen.findAllByTestId("dashboard-holdings-table-row");
     return (name) => rows.find((r) => r.textContent.includes(name));
   };
@@ -207,7 +220,7 @@ describe("Page Rendering Tests", () => {
       sortino: 1.8,
     });
     api.diversifiers.mockResolvedValue([]);
-    api.benchmarks.mockResolvedValue({ benchmarks: [] });
+    api.benchmarks.mockResolvedValue({ series: [], unavailable: [] });
     api.insights.mockResolvedValue({
       concentration: { severity: "ok", message: "No single holding dominates." },
       gold_band: { severity: "ok", message: "Gold allocation is within target band." },
@@ -215,21 +228,17 @@ describe("Page Rendering Tests", () => {
     });
 
     render(
-      <MemoryRouter>
-        <Dashboard />
-      </MemoryRouter>
+      <Home />
     );
 
     // Verify page header or title is rendered
     await waitFor(() => {
-      expect(screen.getByText(/500,000,000 T/i)).toBeInTheDocument();
+      expect(screen.getByTestId("dashboard-holdings-table")).toHaveTextContent("Kama Stock");
     });
-    expect(screen.getByText(/Kama Stock/i)).toBeInTheDocument();
     expect(await screen.findByTestId("dashboard-holdings")).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-trend")).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-allocation")).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-more")).toBeInTheDocument();
-    expect(screen.queryByTestId("dashboard-performance")).toBeNull();
     expect(screen.queryByTestId("dashboard-quality")).toBeNull();
     expect(screen.queryByTestId("dashboard-risk")).toBeNull();
     expect(screen.queryByTestId("dashboard-insights")).toBeNull();
@@ -237,9 +246,103 @@ describe("Page Rendering Tests", () => {
     expect(api.diversifiers).not.toHaveBeenCalled();
     expect(api.insights).not.toHaveBeenCalled();
 
-    // Toggling Holdings to "Profit & cost" displays position cost basis and P&L inside the unified Holdings card
-    fireEvent.click(screen.getByTestId("dashboard-holdings-view-return"));
+    // The owner's order: comparison, net worth over time, map, attention
+    // beside the money split, holdings, and cost last.
+    const order = ["home-market", "dashboard-trend", "home-map", "home-attention", "dashboard-allocation", "dashboard-holdings", "dashboard-performance"]
+      .map((id) => screen.getByTestId(id));
+    order.slice(1).forEach((el, i) =>
+      expect(order[i].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy());
     expect(await screen.findByTestId("dashboard-performance-table")).toHaveTextContent("250,000 T");
+  });
+
+  const CHANGES = {
+    totals: { day: { effect: -30, change: -0.001, missing: [] } },
+    assets: {
+      coin: { trend: [1, 2], changes: { day: { change: 0.02, reason: null }, 365: { change: 0.5, reason: null } } },
+      share: { trend: [2, 1], changes: { day: { change: -0.05, reason: null }, 365: { change: null, reason: "no_history" } } },
+    },
+    holdings: [
+      { account_id: 1, key: "coin", effects: { day: 20, 365: 300 } },
+      { account_id: 1, key: "share", effects: { day: -50, 365: null } },
+    ],
+  };
+  const HELD = [
+    { key: "coin", label: "Coin", class: "Gold", quantity: "1", quantity_step: "1", unit_price: 1000, unit_price_currency: "toman", value: 1000, quality_status: "live" },
+    { key: "share", label: "Share", class: "Stock", quantity: "10", quantity_step: "1", unit_price: 950, unit_price_currency: "rial", value: 950, quality_status: "live" },
+    { key: "flat", label: "Flat", class: "Real Estate", is_house: true, quantity: "1", area_sqm: "50", price_per_sqm_tomans: 10, value: 500, quality_status: "stale", age_seconds: 120 * 86400 },
+  ];
+
+  it("shows the same change in the effects list, the table and the map, and none it does not have", async () => {
+    api.valuationChanges.mockResolvedValue(CHANGES);
+    const row = await renderHoldings({
+      items: HELD,
+      liabilities: [{ id: 9, label: "Mortgage", amount_tomans: 200 }],
+      total_liabilities: 200,
+    });
+    await waitFor(() => expect(row("Coin")).toHaveTextContent("+2%"));
+    expect(row("Coin")).toHaveTextContent("+50%");
+    // No price a year ago: empty, never zero.
+    expect(row("Share")).toHaveTextContent("-5%");
+    expect(row("Share").querySelector('[title="There is no price from that far back."]')).toHaveTextContent("—");
+    expect(row("Flat")).not.toHaveTextContent("%0");
+    expect(screen.getByTestId("home-effects-sum")).toHaveTextContent("-30");
+    expect(screen.getByTestId("home-effects-missing")).toHaveTextContent("Flat");
+    // The house is off the map until asked for, and loans close the table.
+    expect(screen.getAllByTestId("map-tile")).toHaveLength(2);
+    fireEvent.click(screen.getByTestId("home-map-house"));
+    expect(screen.getAllByTestId("map-tile")).toHaveLength(3);
+    expect(screen.getAllByTestId("dashboard-holdings-table-row").at(-1)).toHaveTextContent("Mortgage");
+    expect(screen.getByTestId("dashboard-allocation-table")).toHaveTextContent("-200 T");
+  });
+
+  it("lists what needs attention, and only what the server can prove", async () => {
+    await renderHoldings({ items: HELD, excluded: [{ account_id: 1, asset_key: "share", reason: "missing_price" }] });
+    expect(await screen.findByTestId("home-attention-house")).toHaveTextContent("120d ago");
+    expect(screen.getByTestId("home-attention-price")).toHaveTextContent("Share");
+    expect(screen.queryByTestId("home-attention-shares")).toBeNull();
+  });
+
+  it("opens a holding from the map and gives focus back on Escape", async () => {
+    api.valuationChanges.mockResolvedValue(CHANGES);
+    api.priceHistory.mockResolvedValue({ asset: { unit: "Toman" }, points: [] });
+    await renderHoldings({ items: HELD });
+    const tile = (await screen.findAllByTestId("map-tile"))[0];
+    tile.focus();
+    fireEvent.click(tile);
+    expect(screen.getByTestId("home-holding")).toHaveTextContent("Coin");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByTestId("home-holding")).toBeNull();
+    expect(tile).toHaveFocus();
+  });
+
+  it("calls a comparison with nothing to compare empty, not failed", async () => {
+    api.benchmarks.mockRejectedValue(Object.assign(new Error("No priced holdings to compare yet."), { status: 400 }));
+    await renderHoldings({ items: HELD.slice(2) });
+    expect(await screen.findByTestId("home-market-empty")).toBeInTheDocument();
+  });
+
+  it("compares over All, says since when, and names a line it leaves out", async () => {
+    const day = (ago) => `${new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10)}T00:00:00+00:00`;
+    api.benchmarks.mockImplementation(async (_account, { window }) => ({
+      requested_window: window, requested_window_days: window === "all" ? 144 : window,
+      labels: { portfolio: "Your portfolio", gold_18k_gram: "18k gold" },
+      series: [
+        { x: day(150), portfolio: 90, gold_18k_gram: 100 },
+        { x: day(144), portfolio: 100, gold_18k_gram: 100 },
+        { x: day(0), portfolio: 120, gold_18k_gram: 110 },
+      ],
+      unavailable: window === "all" ? [{ key: "euro_cash", label: "Euro", reason: "its history starts after this window does" }] : [],
+    }));
+    await renderHoldings({ items: HELD });
+    fireEvent.click(await screen.findByTestId("home-market-period-all"));
+    await waitFor(() => expect(api.benchmarks).toHaveBeenLastCalledWith(1, { window: "all" }));
+    expect(await screen.findByTestId("home-market-all")).toBeInTheDocument();
+    // From the day tracking began, not from the server's spare days before it.
+    expect(screen.getByTestId("home-market-table")).toHaveTextContent("+20%");
+    expect(screen.getByTestId("home-market")).toHaveTextContent(`Since ${date(day(144))}: 10 points ahead of gold.`);
+    expect(screen.getByTestId("home-market")).toHaveTextContent("Euro not shown: its history starts after this window does.");
+    expect(screen.queryByTestId("home-market-short")).toBeNull();
+    expect(screen.queryByTestId("home-map-period-all")).toBeNull();
   });
 
   it("builds the table one target at a time and follows adds and removals", async () => {
