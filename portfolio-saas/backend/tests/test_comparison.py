@@ -12,6 +12,7 @@ from decimal import Decimal
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from marketdata.jalali import tehran_day
 from portfolio.models import Account, LedgerEntry
 
 pytestmark = pytest.mark.django_db
@@ -28,7 +29,7 @@ def compared(asset_catalog, make_user):
 
     # Stock doubles over the window; gold quadruples.
     for offset in range(61):
-        day = (start + datetime.timedelta(days=offset)).date()
+        day = tehran_day(start + datetime.timedelta(days=offset))
         jalali = _jalali(day)
         MarketCandle.objects.create(
             symbol="کاما", timeframe=MarketCandle.ADJUSTED, date_time=jalali,
@@ -199,7 +200,7 @@ def test_today_is_priced_live_not_at_yesterdays_close(compared, write_prices):
     gold = _row(data, "gold_18k_gram")
 
     assert gold["priced_live"] is True
-    assert gold["end_date"] == timezone.now().date().isoformat()
+    assert gold["end_date"] == tehran_day().isoformat()
     # 2,000 shares at today's Rial price, on both the row and the tile.
     worth = 2000 * float(today["kama_stock"]) / 10
     assert gold["actual_tomans"] == pytest.approx(worth)
@@ -209,7 +210,7 @@ def test_today_is_priced_live_not_at_yesterdays_close(compared, write_prices):
         gold["units"] * float(today["gold_18k_gram"])
     )
     for curve in gold["series"]:
-        assert curve["points"][-1]["date"] == timezone.now().date().isoformat()
+        assert curve["points"][-1]["date"] == tehran_day().isoformat()
 
 
 def test_the_picker_says_which_holdings_have_money_to_replay(compared, asset_catalog):
@@ -319,7 +320,7 @@ def test_a_dollar_quoted_target_is_not_reported_as_toman(compared, asset_catalog
     coin.save(update_fields=["brs_symbol"])
     start = timezone.now() - datetime.timedelta(days=60)
     for offset in range(61):
-        day = (start + datetime.timedelta(days=offset)).date()
+        day = tehran_day(start + datetime.timedelta(days=offset))
         jalali = _jalali(day)
         GoldCurrencyHistory.objects.create(
             symbol="USD", date=jalali, unit="تومان", close_price=Decimal("100000"),
@@ -360,12 +361,12 @@ def test_a_target_whose_price_series_stopped_ends_the_window(compared, asset_cat
     # 21-calendar-day drawing fill, outside the 5-session staleness bound.
     start = timezone.now() - datetime.timedelta(days=42)
     for offset in range(31):
-        day = (start + datetime.timedelta(days=offset)).date()
+        day = tehran_day(start + datetime.timedelta(days=offset))
         GoldCurrencyHistory.objects.create(
             symbol="EUR", date=_jalali(day), unit="تومان",
             close_price=Decimal("50000"),
         )
-    last_real = (start + datetime.timedelta(days=30)).date()
+    last_real = tehran_day(start + datetime.timedelta(days=30))
 
     response = _get(
         compared, subject="kama_stock", targets="euro_cash,gold_18k_gram"
@@ -374,7 +375,7 @@ def test_a_target_whose_price_series_stopped_ends_the_window(compared, asset_cat
     assert response.status_code == 200, response.data
     euro = _row(response.data, "euro_cash")
     assert euro["end_date"] == last_real.isoformat()
-    assert last_real < timezone.now().date()
+    assert last_real < tehran_day()
     ended = [w for w in euro["warnings"] if w["reason"] == "series_ended"]
     assert ended, euro["warnings"]
     assert last_real.isoformat() in ended[0]["detail"]
@@ -400,12 +401,12 @@ def late_target(compared, asset_catalog):
     coin.save(update_fields=["brs_symbol"])
     start = timezone.now() - datetime.timedelta(days=19)
     for offset in range(20):
-        day = (start + datetime.timedelta(days=offset)).date()
+        day = tehran_day(start + datetime.timedelta(days=offset))
         GoldCurrencyHistory.objects.create(
             symbol="IR_COIN_EMAMI", date=_jalali(day), unit="تومان",
             close_price=Decimal(500000 + offset * 10000),
         )
-    return compared, start.date()
+    return compared, tehran_day(start)
 
 
 def test_a_target_with_a_shorter_history_starts_where_the_data_starts(late_target):
@@ -462,7 +463,7 @@ def _index_history(days, start_value=1_000_000.0, step=1.0):
     """Write one TEDPIX close per day, ending today."""
     from marketdata.models import MarketIndexData
 
-    today = timezone.now().date()
+    today = tehran_day()
     for offset in range(days):
         day = today - datetime.timedelta(days=days - 1 - offset)
         MarketIndexData.objects.create(
@@ -645,6 +646,51 @@ def test_purchases_replay_the_whole_portfolio_into_gold(compared, priced_now):
     # No dollar history in this fixture: a reason, never a line.
     assert "usd_cash" not in lines
     assert "usd_cash" in {row["key"] for row in data["unavailable"]}
+
+
+def test_a_purchase_buys_gold_at_the_price_of_its_own_tehran_day(
+    compared, priced_now, asset_catalog
+):
+    """A picked day is Tehran midnight, and gold has a price when the exchange is shut."""
+    from marketdata.models import MarketCandle
+    from portfolio.services.ledger import create_ledger_entry
+
+    # The exchange shut for a week around the second purchase.
+    start = timezone.now() - datetime.timedelta(days=60)
+    MarketCandle.objects.filter(date_time__in=[
+        _jalali(tehran_day(start + datetime.timedelta(days=offset)))
+        for offset in range(27, 34)
+    ]).delete()
+    picked = tehran_day(start + datetime.timedelta(days=40))
+    create_ledger_entry(
+        account=compared, kind=LedgerEntry.Kind.BUY,
+        asset=asset_catalog["kama_stock"], quantity=Decimal("1000"),
+        unit_price_tomans=Decimal("1500"),
+        occurred_at=datetime.datetime.combine(
+            picked, datetime.time(), tzinfo=datetime.timezone(datetime.timedelta(hours=3, minutes=30))
+        ),
+    )
+    _data, lines = _purchases(compared)
+
+    # 100 grams at 1,000, then 60 at 2,500 and 50 at 3,000.
+    assert lines["gold_18k_gram"]["value"] == pytest.approx(210 * priced_now[1], rel=1e-3)
+
+
+def test_a_position_sold_in_parts_leaves_nothing_behind():
+    from types import SimpleNamespace
+
+    from portfolio.services.comparison import _open_lots
+
+    def entry(kind, quantity):
+        return SimpleNamespace(
+            kind=kind, quantity=Decimal(quantity), price_tomans=Decimal("10"),
+            timestamp=timezone.now(), asset=SimpleNamespace(tse_symbol=""),
+        )
+
+    kinds = LedgerEntry.Kind
+    sold = [*(entry(kinds.BUY, "1000") for _ in range(3)),
+            entry(kinds.SELL, "2500"), entry(kinds.SELL, "500")]
+    assert _open_lots(sold) == []
 
 
 def test_units_without_a_price_paid_are_left_out_not_counted_as_profit(

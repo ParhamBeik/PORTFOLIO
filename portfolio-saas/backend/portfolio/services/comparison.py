@@ -46,6 +46,8 @@ MAX_TARGETS = 6
 #: not an asset: it comes from MarketIndexData, like the benchmark chart's.
 YARDSTICKS = ("gold_18k_gram", "emami_coin", "usd_cash", "euro_cash")
 INDEX_KEY = "tse_index"
+#: Below the smallest quantity the ledger can hold (six decimals).
+_NO_UNITS = Decimal("1e-9")
 #: Days a chart is sent with. Ten years of days is ten times what it can draw.
 MAX_CHART_POINTS = 1000
 
@@ -171,15 +173,17 @@ def _window(flows, days) -> tuple[int, dt.datetime]:
 
 
 def _day(at) -> pd.Timestamp:
-    """The flow's calendar day, in UTC, at midnight.
+    """The flow's Tehran day, as the panel labels it: that date at midnight UTC.
 
     The panel is indexed at midnight, so an afternoon purchase compared raw
     sorts AFTER that day's row: the position appeared a day late and the
     counterfactual spent the money at the following close. Same money, wrong
     price, and on a fast-moving series that is the whole difference being
-    measured.
+    measured. The UTC date is not the answer either: a day picked on the calendar
+    is saved as Tehran midnight, 20:30 UTC the day before, and was replayed at
+    the previous day's price.
     """
-    return pd.Timestamp(at).tz_convert("UTC").normalize()
+    return pd.Timestamp(jalali.tehran_day(pd.Timestamp(at).to_pydatetime()), tz="UTC")
 
 
 def _filled(panel: pd.DataFrame) -> pd.DataFrame:
@@ -187,7 +191,7 @@ def _filled(panel: pd.DataFrame) -> pd.DataFrame:
     from marketdata.integrity import MAX_OUTAGE_CALENDAR_DAYS
 
     index = pd.date_range(
-        start=panel.index.min(), end=timezone.now(), freq="D", tz="UTC"
+        start=panel.index.min(), end=_day(timezone.now()), freq="D", tz="UTC"
     )
     return (
         panel.reindex(panel.index.union(index))
@@ -739,7 +743,8 @@ def _open_lots(entries) -> list[dict]:
                     entry.asset, quantity * entry.price_tomans
                 ) if priced else None,
             })
-        lots = [lot for lot in lots if lot["units"] > 0]
+        # Not `> 0`: a position sold in parts leaves 1e-26 of a unit behind.
+        lots = [lot for lot in lots if lot["units"] > _NO_UNITS]
     return lots
 
 
@@ -833,10 +838,17 @@ def purchases(user, account=None) -> dict:
         flows = [lot for held in lots.values() for lot in held]
         load, _start = _window(flows, None)
         keys = [*dict.fromkeys([*lots, *YARDSTICKS])]
-        panel, _excluded, _warnings = toman_price_panel(
-            history_days=load, universe=keys, held_keys=frozenset(keys)
-        )
-        panel = panel[[key for key in keys if key in panel.columns]].sort_index()
+        # Apart, because one share in a panel cuts every column down to the
+        # exchange's days, and gold bought on a Thursday has a price of its own.
+        shares = [key for key in lots if is_tse_priced(assets[key])]
+        parts = []
+        for group in (shares, [key for key in keys if key not in shares]):
+            if group:
+                part, _excluded, _warnings = toman_price_panel(
+                    history_days=load, universe=group, held_keys=frozenset(group)
+                )
+                parts.append(part[[key for key in group if key in part.columns]])
+        panel = pd.concat(parts, axis=1).sort_index()
         index_closes = _index_closes(min(lot["at"] for lot in flows) - dt.timedelta(days=30))
         if index_closes is not None and len(index_closes):
             panel = panel.join(index_closes.rename(INDEX_KEY), how="outer")
