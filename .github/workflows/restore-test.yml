@@ -140,15 +140,15 @@ jobs:
           sudo env BACKUP_ROOT="${RUNNER_TEMP}/nightly" MIN_FREE_KB=1 PORTFOLIO_DIR="$PWD" bash ops/host/vps-backup.sh
           MAX_DISK_PERCENT=99 bash scripts/rehearse_restore.sh "${RUNNER_TEMP}"/nightly/portfolio/daily-*.dump.enc
 
-      - name: Half a file must be refused by both
+      - name: A file cut short must be refused by both
         run: |
           file="$(ls "${RUNNER_TEMP}"/nightly/portfolio/daily-*.dump.enc)"
-          sudo truncate -s "$(( $(stat -c %s "${file}") / 2 ))" "${file}"
+          sudo truncate -s -1000 "${file}"
           # What the nightly script checked before: the table of contents still lists every table.
           { openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 -pass "file:${RUNNER_TEMP}/pass" -in "${file}" 2>/dev/null || true; } \
-            | docker exec -i portfolio-saas-db-1 pg_restore --list | grep -c 'TABLE DATA' | sed 's/^/old check, tables listed in half a file: /'
-          if MAX_DISK_PERCENT=99 bash scripts/rehearse_restore.sh "${file}"; then echo "::error::the rehearsal accepted half a file"; exit 1; fi
-          if sudo env BACKUP_ROOT="${RUNNER_TEMP}/nightly" MIN_FREE_KB=1 PORTFOLIO_DIR="$PWD" bash ops/host/vps-backup.sh; then echo "::error::the nightly script accepted half a file"; exit 1; fi
+            | docker exec -i portfolio-saas-db-1 pg_restore --list | grep -c 'TABLE DATA' | sed 's/^/old check, tables listed in the cut file: /'
+          if MAX_DISK_PERCENT=99 bash scripts/rehearse_restore.sh "${file}"; then echo "::error::the rehearsal accepted a cut file"; exit 1; fi
+          if sudo env BACKUP_ROOT="${RUNNER_TEMP}/nightly" MIN_FREE_KB=1 PORTFOLIO_DIR="$PWD" bash ops/host/vps-backup.sh; then echo "::error::the nightly script accepted a cut file"; exit 1; fi
           sudo test -s "${file}.rejected"
 
       # The commands a person follows on a rented machine, word for word.

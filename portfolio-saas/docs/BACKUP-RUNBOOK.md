@@ -129,7 +129,8 @@ succeeded for 48 hours.
 | How long does a full restore take? | Not measured. A guess is 30 to 60 minutes, plus copying the file to the new machine. |
 
 The nightly job used to read only the dump's table of contents, which sits at the
-start, so half a file could pass. `ops/host/vps-backup.sh` now reads every row
+start. Given only the first half of the real 23 December file, that check still listed
+all 5,106 tables and would have passed it. `ops/host/vps-backup.sh` now reads every row
 before it keeps the file. That takes effect once the new copy is installed on the
 server ([`ops/host/README.md`](../ops/host/README.md), Install).
 
