@@ -73,20 +73,39 @@ if [[ "$1" == "images" ]]; then
   exit 0
 fi
 if [[ " $* " == *" run --rm migrate "* ]]; then [[ "${MOCK_MIGRATE_FAIL:-0}" == "0" ]]; exit; fi
+# --- replacing the backend and frontend while the site runs
+if [[ " $* " == *" migrate --plan "* ]]; then
+  [[ "${MOCK_PLAN:-}" != crash ]] || exit 1
+  [[ -n "${MOCK_PLAN:-}" ]] && printf 'Planned operations:\n%s\n    Raw SQL\n' "${MOCK_PLAN}" || printf 'Planned operations:\n  No planned migration operations.\n'
+  exit 0
+fi
+if [[ " $* " == *" config --services "* ]]; then printf 'db\nmigrate\nbackend\nfrontend\n'; exit 0; fi
+if [[ " $* " == *" config --hash="* ]]; then printf 'service same\n'; exit 0; fi
+if [[ " $* " == *'config-hash'* ]]; then printf '%s\n' "${MOCK_RUNNING_HASH:-same}"; exit 0; fi
+if [[ " $* " == *'.State.Health.Status'* ]]; then printf '%s\n' "${MOCK_HEALTH:-healthy}"; exit 0; fi
+if [[ "$1 $2 $3" == 'inspect -f {{.Name}}' ]]; then printf '/%s\n' "$4"; exit 0; fi
+if [[ "$1 $2 $3" == 'inspect -f {{.Image}}' ]]; then printf 'old-image\n'; exit 0; fi
+if [[ "$1" == create ]]; then printf 'old-files\n'; exit 0; fi
+# MOCK_STATE lists containers, one per line; "up --no-start" adds one, rm removes it.
+if [[ "$1" == rm ]]; then grep -vx -- "${*: -1}" "${MOCK_STATE}" >"${MOCK_STATE}.new"; mv "${MOCK_STATE}.new" "${MOCK_STATE}"; exit 0; fi
+if [[ " $* " == *" up --no-start "* ]]; then printf '%s-new\n' "${*: -1}" >>"${MOCK_STATE}"; exit 0; fi
+if [[ " $* " == *" ps -q "* || " $* " == *" ps -aq "* ]]; then grep "^${*: -1}-" "${MOCK_STATE}"; exit 0; fi
 exit 0
 SH
 chmod +x "${scratch}/bin/"*
 
 run_deploy() {
-  env PATH="${scratch}/bin:${PATH}" PROJECT_DIR="${scratch}" ENV_FILE="${scratch}/env" \
+  printf '%s\n' db-1 redis-1 broker-1 backend-old frontend-old >"${scratch}/state"
+  env MOCK_STATE="${scratch}/state" PATH="${scratch}/bin:${PATH}" PROJECT_DIR="${scratch}" ENV_FILE="${scratch}/env" \
     RELEASE_FILE="${scratch}/release" MOCK_DOCKER_LOG="${scratch}/docker.log" \
     "$@" "${scratch}/scripts/deploy.sh" >"${scratch}/out" 2>"${scratch}/err"
 }
 fail() { echo "FAIL: $*" >&2; cat "${scratch}/err" "${scratch}/docker.log" >&2; exit 1; }
-line_of() { grep -n -- "$1" "${scratch}/docker.log" | head -1 | cut -d: -f1; }
+# Empty when the line is missing, so the caller can say which one.
+line_of() { { grep -n -- "$1" "${scratch}/docker.log" || true; } | head -1 | cut -d: -f1; }
 
-# A CI deploy: both images pulled from GHCR, nothing built on the box, the old
-# stack stopped before migrate and the new one started only after it.
+# A CI deploy: both images pulled from GHCR, nothing built on the box, the
+# workers stopped before migrate and started only after it.
 : >"${scratch}/docker.log"
 run_deploy IMAGE_TAG=cur || fail "CI deploy did not succeed"
 grep -qx 'pull ghcr.io/parhambeik/portfolio-backend:cur' "${scratch}/docker.log" || fail "backend not pulled"
@@ -101,7 +120,7 @@ run_deploy IMAGE_TAG=cur MOCK_PRESENT=ghcr.io/parhambeik/portfolio-backend:cur |
 grep -q '^pull ghcr.io/parhambeik/portfolio-backend:cur' "${scratch}/docker.log" && fail "preloaded backend pulled again"
 grep -qx 'pull ghcr.io/parhambeik/portfolio-frontend:cur' "${scratch}/docker.log" || fail "frontend not pulled next to a preloaded backend"
 grep -qx 'tag ghcr.io/parhambeik/portfolio-backend:cur portfolio-saas-backend:latest' "${scratch}/docker.log" || fail "preloaded backend not tagged"
-stop_at="$(line_of ' stop celery_beat')"; migrate_at="$(line_of ' run --rm migrate')"; up_at="$(line_of ' up -d --remove-orphans')"
+stop_at="$(line_of ' stop celery_beat')"; migrate_at="$(line_of ' run --rm migrate')"; up_at="$(line_of ' up -d --no-deps --remove-orphans')"
 [[ -n "${stop_at}" && -n "${migrate_at}" && -n "${up_at}" ]] || fail "stop, migrate or up missing"
 (( stop_at < migrate_at && migrate_at < up_at )) || fail "stop -> migrate -> up out of order"
 
@@ -118,10 +137,43 @@ done
 (( "$(line_of 'rmi ')" > up_at )) || fail "pruned before the new stack was up"
 grep -q 'image prune\|system prune' "${scratch}/docker.log" && fail "blanket prune would touch other stacks"
 
+# Without a database change the old backend and frontend serve until their
+# replacements are ready, and nginx is moved over before the old backend stops.
+grep -q ' stop .*backend' "${scratch}/docker.log" && fail "backend stopped although the database does not change"
+grep -q 'title=The site stays up' "${scratch}/out" || fail "did not say that the site stays up"
+start_at="$(line_of '^start backend-new$')"; old_stop_at="$(line_of '^stop -t 35 backend-old$')"
+to_old_at="$(line_of 'backend-old:8000')"; to_new_at="$(line_of 'backend-new:8000')"
+[[ -n "${start_at}" && -n "${old_stop_at}" && -n "${to_old_at}" && -n "${to_new_at}" ]] || fail "backend was not replaced beside the old one"
+(( migrate_at < to_old_at && to_old_at < start_at && start_at < to_new_at && to_new_at < old_stop_at )) || fail "backend replaced out of order"
+(( "$(line_of '^start frontend-new$')" < "$(line_of '^stop -t 35 frontend-old$')" )) || fail "old frontend stopped before the new one started"
+grep -q ' up -d .* migrate' "${scratch}/docker.log" && fail "migrate would run a second time"
+[[ "$(sort "${scratch}/state" | paste -sd ' ' -)" == "backend-new broker-1 db-1 frontend-new redis-1" ]] || fail "old containers left behind"
+
+# A migration, or a changed database container, pauses the site and says why.
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur MOCK_PLAN=portfolio.0099_example || fail "release with a migration did not succeed"
+grep -q 'title=This release pauses the site.*portfolio.0099_example' "${scratch}/out" || fail "paused without naming the migration"
+(( "$(line_of ' stop celery_beat.* backend$')" < "$(line_of ' run --rm migrate')" )) || fail "old backend still up during a migration"
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur MOCK_RUNNING_HASH=other || fail "release with a changed database container did not succeed"
+grep -q 'title=This release pauses the site.*restarts db' "${scratch}/out" || fail "database restart not announced"
+
+# An image that cannot even list its migrations ends the release untouched.
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur MOCK_PLAN=crash && fail "a broken image was accepted"
+grep -q ' stop ' "${scratch}/docker.log" && fail "something was stopped for a broken image"
+
+# A backend that never becomes ready is removed and the old one keeps serving.
+: >"${scratch}/docker.log"
+run_deploy IMAGE_TAG=cur MOCK_HEALTH=starting && fail "an unready backend was accepted"
+grep -q '^stop -t 35' "${scratch}/docker.log" && fail "old backend stopped although the new one was not ready"
+grep -qx 'rm -f backend-new' "${scratch}/docker.log" || fail "unready backend left behind"
+[[ "$(grep 'nginx -s reload' "${scratch}/docker.log" | tail -1)" == *' backend:8000'* ]] || fail "nginx left pointing at one container"
+
 # A failed migration leaves the new stack unstarted and prunes nothing.
 : >"${scratch}/docker.log"
 run_deploy IMAGE_TAG=cur MOCK_MIGRATE_FAIL=1 && fail "failed migration was accepted"
-grep -q ' up -d --remove-orphans' "${scratch}/docker.log" && fail "new stack started after a failed migration"
+grep -q ' up -d --no-deps --remove-orphans' "${scratch}/docker.log" && fail "new stack started after a failed migration"
 grep -q '^rmi ' "${scratch}/docker.log" && fail "pruned after a failed migration"
 
 # MinIO's image is gone from the public registries. A server without it restores

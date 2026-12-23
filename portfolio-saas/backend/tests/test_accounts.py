@@ -77,6 +77,9 @@ def test_registration_status_matches_the_server_gate(is_open):
         # Printed on /terms and /privacy; it comes from the environment.
         "contact_email": "help@example.com",
         "demo_open": False,
+        "phone_sign_in": False,
+        "phone_sign_up_open": False,
+        "email_sign_up_open": is_open,
     }
 
 
@@ -1352,6 +1355,11 @@ PUBLIC_ROUTES = {
     "api/perf/usage/",
     # Opens the read-only example for people with no account; 404 unless DEMO_ENABLED is on.
     "api/auth/demo/",
+    # Phone sign-in: the caller has no token yet, the code is the proof. 404 unless
+    # PHONE_SIGN_IN_ENABLED is on, with its own per-address and per-number limits.
+    "api/auth/phone/code/",
+    "api/auth/phone/sign-in/",
+    "api/auth/mobile/phone/sign-in/",
     # Server-to-server feed for the News Intelligence app, which has no user JWT.
     # Gated by a constant-time X-News-Service-Key check; 403 when the key is unset.
     "api/marketdata/shared-series/",

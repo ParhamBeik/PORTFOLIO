@@ -27,6 +27,9 @@ export default function Legal({ kind, authed = false }) {
             <h2 className="text-xl font-semibold text-text">{t("Data We Use")}</h2>
             <p>{t("We use account, portfolio, ledger, import, and diagnostic data to operate Holdings.")}</p>
             <p>{t("Your email address is used to sign you in and to send confirmation and password-reset links. We do not send marketing email.")}</p>
+            {status.data?.phone_sign_in && (
+              <p data-testid="legal-phone">{t("If you use a mobile number, we keep it to sign you in with one-time codes. An SMS company in Iran receives the number and the code to deliver the message. We do not send marketing messages.")}</p>
+            )}
             <h2 className="text-xl font-semibold text-text">{t("Counting Visitors")}</h2>
             <p>{t("We count how many browsers visit for the first time, open the example portfolio, and come back in their second week, and how many accounts are confirmed. Only daily totals are kept, with no IP address, no identifier and no outside tracking company.")}</p>
             <p>{t("Your browser remembers the date of its first visit and what it was already counted for. That note stays on your device. If your browser asks sites not to track you, it is not counted.")}</p>

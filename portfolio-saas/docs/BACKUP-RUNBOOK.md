@@ -125,7 +125,7 @@ succeeded for 48 hours.
 | --- | --- |
 | Does the restore method work? | Yes, on made-up data only. GitHub runs it (`restore-test.yml`). |
 | Is the newest real backup whole? | Yes. It was read on the server from start to end in 3 min 8 s: 39.9 GB unpacked. The member tables that were counted had as many rows as the live ones. |
-| Has a real backup been restored? | **In part, but not yet checked.** The rehearsal below loaded the part that fits on the server in 136 s (604 MB). Then its counting step stopped: the throwaway database allowed too few locks. That is fixed; it has to be run again. |
+| Has a real backup been restored? | **In part, yes.** The rehearsal below passed on the server on 23 December, 10:02 to 10:09 UTC. It read 5,106 tables and 39,785,362 rows in 164 s, then restored 604 MB in 166 s. All 58 restored tables match. The other 5,015 market-data tables were read but not loaded. Still open: a full restore, a restore of Bama's backup, and a copy outside the server. |
 | How long does a full restore take? | Not measured. A guess is 30 to 60 minutes, plus copying the file to the new machine. |
 
 The nightly job used to read only the dump's table of contents, which sits at the
@@ -139,8 +139,8 @@ server ([`ops/host/README.md`](../ops/host/README.md), Install).
 `scripts/rehearse_restore.sh` restores a real dump into a throwaway database with
 no network, then deletes it. Everything members typed in is loaded and counted. The
 largest market-data tables are read but not loaded, because the disk has no room.
-It never touches the live database. Expect about 10 minutes and under 3 GB of disk
-(estimates). It refuses to start above 81% disk or under 1,400 MB of free memory.
+It never touches the live database. It took 7 minutes on 23 December and
+needs under 3 GB of disk. It refuses to start above 81% disk or under 1,400 MB of free memory.
 
 Run it outside market hours and not between 03:15 and 04:30 UTC. It must end with
 `restore rehearsal passed`:
