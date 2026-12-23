@@ -847,10 +847,11 @@ def purchases(user, account=None) -> dict:
                 part, _excluded, _warnings = toman_price_panel(
                     history_days=load, universe=group, held_keys=frozenset(group)
                 )
-                parts.append(part[[key for key in group if key in part.columns]])
-        panel = pd.concat(parts, axis=1).sort_index()
+                if len(part):
+                    parts.append(part[[key for key in group if key in part.columns]])
+        panel = pd.concat(parts, axis=1).sort_index() if parts else pd.DataFrame()
         index_closes = _index_closes(min(lot["at"] for lot in flows) - dt.timedelta(days=30))
-        if index_closes is not None and len(index_closes):
+        if len(panel) and index_closes is not None and len(index_closes):
             panel = panel.join(index_closes.rename(INDEX_KEY), how="outer")
         usable = set()
         if len(panel):
