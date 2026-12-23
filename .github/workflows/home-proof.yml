@@ -1,0 +1,73 @@
+# Temporary: before and after pictures for the Home pull request. Removed in the next commit.
+name: Home proof
+on:
+  push:
+    branches: [claude/confident-hawking-86w6rl-page]
+permissions:
+  contents: read
+jobs:
+  pictures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: timescale/timescaledb:2.17.2-pg16
+        env: { POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: portfolio }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U postgres" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+    env:
+      DJANGO_DEBUG: '1'
+      ENVIRONMENT: dev
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: portfolio
+      REDIS_URL: redis://127.0.0.1:6379/0
+      ANON_THROTTLE: 10000/min
+      USER_THROTTLE: 10000/min
+      LOGIN_THROTTLE: 10000/min
+      ANALYTICS_THROTTLE: 10000/min
+      ANALYTICS_MAX_CONCURRENT_PER_USER: '100'
+      ANALYTICS_MAX_CONCURRENT_GLOBAL: '100'
+      CORS_ORIGINS: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { ref: batch/portfolio-2, path: before }
+      - uses: actions/setup-python@v7
+        with: { python-version: '3.11', cache: pip }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Build both pages
+        run: |
+          (cd portfolio-saas/frontend && npm ci --silent && npx vite build --outDir /tmp/dist-after)
+          (cd before/portfolio-saas/frontend && npm ci --silent && npx vite build --outDir /tmp/dist-before)
+          cd portfolio-saas/frontend && npx playwright install --with-deps chromium
+      - name: The same demo data for both
+        working-directory: portfolio-saas/backend
+        run: |
+          pip install -q -r requirements.txt
+          python manage.py migrate -v0 && python manage.py seed_assets && python manage.py seed_demo
+          python manage.py shell < "$GITHUB_WORKSPACE/.proof/hist.py"
+          nohup python manage.py runserver --noreload 8000 > /tmp/api.log 2>&1 &
+          sleep 8
+      - name: Take the pictures
+        working-directory: portfolio-saas/frontend
+        run: |
+          cp ../../.proof/* . && (nohup node srv.mjs > /tmp/srv.log 2>&1 &) && sleep 2 && mkdir shots
+          for w in 1280 393; do for l in fa en; do for t in light dark; do
+            node shot.cjs shots/after-$w-$l-$t.png 5201 $l $t $w / demopro@portfolio.local demopro12345 2 &
+            node shot.cjs shots/before-$w-$l-$t.png 5200 $l $t $w / demopro@portfolio.local demopro12345 2
+            wait
+          done; done; done
+          test "$(ls shots | wc -l)" = 16
+      - if: failure()
+        run: tail -50 /tmp/api.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: home-before-after
+          path: portfolio-saas/frontend/shots
+          retention-days: 90
