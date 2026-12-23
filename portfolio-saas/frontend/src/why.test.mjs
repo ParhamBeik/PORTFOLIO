@@ -46,6 +46,6 @@ test("gold is part of a coin's move only when it went the same way and no furthe
 
 test("a price cut is mentioned only inside the days being measured", () => {
   const row = (day) => ({ session: "2026-12-16", changes: { day: { since: "2026-12-15" } }, company: { adjusted_on: [day] } });
-  assert.match(adjustedNote(row("2026-12-16"), "day", t), /already allows for that/);
+  assert.match(adjustedNote(row("2026-12-16"), "day", t), /not part of this change/);
   assert.equal(adjustedNote(row("2026-12-15"), "day", t), null);
 });

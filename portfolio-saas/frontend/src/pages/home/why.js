@@ -89,6 +89,6 @@ export function adjustedNote(row, period, t) {
   const day = since && row.session
     && (row.company?.adjusted_on || []).filter((d) => d > since && d <= row.session).at(-1);
   return day
-    ? t("On {date} the exchange lowered its price for a dividend or a capital increase. This change already allows for that, so it is not counted as a fall.", { date: isolate(date(day)) })
+    ? t("On {date} the exchange lowered its price for a dividend or a capital increase. That cut is not part of this change.", { date: isolate(date(day)) })
     : null;
 }
