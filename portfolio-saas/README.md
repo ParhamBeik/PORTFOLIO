@@ -236,10 +236,19 @@ docker compose -f docker-compose.prod.yml exec backend python manage.py seed_ass
 curl https://portfolio.example.com/api/health/            # -> ok
 ```
 
-**When to merge.** Every merge to `main` deploys within about 20 minutes and
-restarts the app briefly. Members watch prices during the trading session, so
-merge only off-hours: Thursday or Friday, or after 12:30 Tehran time on a market
-day. A rollback (`deploy.yml`, manual run with the previous SHA) may run at any time.
+**When to merge.** Every merge to `main` deploys within about 20 minutes. The site
+stays up: the new backend and frontend start beside the old ones and take over once
+they answer. Two things still pause:
+
+- **Live prices**, for about a minute in every release, while the workers restart.
+- **The whole app**, for about a minute, when a release carries a migration or changes
+  the database, cache or queue container. The page still opens but its data does not
+  load. The run's page on GitHub says "This release pauses the site" and why.
+
+So merge off-hours: Thursday or Friday, or after 12:30 Tehran time on a market day. A
+rollback (`deploy.yml`, manual run with the previous SHA) may run at any time.
+`.github/workflows/release-test.yml` runs real releases on a throwaway machine and
+fails if pretend visitors notice an ordinary one.
 
 **Error reports (Sentry).** Off unless configured. The backend reads `SENTRY_DSN`
 from `.env.production`; the browser bundle gets its DSN at build time from the

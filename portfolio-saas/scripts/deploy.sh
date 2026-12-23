@@ -98,14 +98,146 @@ if [[ -n "${BACKEND_IMAGE:-}" ]]; then
 else
   "${compose[@]}" build
 fi
-# Old web and worker images must not keep reading or writing columns a
-# migration is about to drop or rename while migrate runs.
-# Keep DB/Redis/MinIO up; the new images start only after migration succeeds.
-"${compose[@]}" stop celery_beat celery_worker_live celery_worker_archive celery_worker_codal celery_worker_quant backend frontend
+# --- Can visitors keep using the site during this release? --------------------
+#
+# Measured on the 15 releases of 22-23 December 2026: the site was gone for 72
+# to 102 seconds each time, and 13 of the 15 changed nothing in the database.
+# So the stop is now only for the releases that need it:
+#   - a migration: old code must not read or write columns that are being
+#     dropped or renamed while migrate runs;
+#   - a changed database, cache or queue container, which Compose recreates.
+# Everything here is read before anything is stopped.
+pause_reason=""
+if [[ -z "$("${compose[@]}" ps -q --status running db)" ]]; then
+  pause_reason="the database is not running yet"
+else
+  # A crash here means the new image is broken; `set -e` ends the release with
+  # the old version still serving.
+  plan="$("${compose[@]}" run --rm -T --no-deps migrate python manage.py migrate --plan)"
+  if ! grep -q 'No planned migration operations' <<<"${plan}"; then
+    # Unindented lines name the migrations: "accounts.0009_something".
+    pause_reason="it changes the database ($(grep -E '^[a-z_]+\.[0-9]' <<<"${plan}" | paste -sd ' ' -))"
+  fi
+  for service in db redis broker; do
+    running_hash="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "$("${compose[@]}" ps -q "${service}")" || true)"
+    [[ "$("${compose[@]}" config --hash="${service}" | awk '{print $2}')" == "${running_hash}" ]] \
+      || pause_reason="${pause_reason:+${pause_reason}; }it restarts ${service}"
+  done
+fi
+
+# The background workers stop either way: that frees the memory a second backend
+# needs for a moment, and prices already pause for about a minute per release.
+workers=(celery_beat celery_worker_live celery_worker_archive celery_worker_codal celery_worker_quant)
+if [[ -n "${pause_reason}" ]]; then
+  # `::notice` shows on the run's page on GitHub.
+  echo "::notice title=This release pauses the site::About a minute, because ${pause_reason}."
+  # The frontend stays: it never touches the database, so pages still open.
+  "${compose[@]}" stop "${workers[@]}" backend
+else
+  echo "::notice title=The site stays up during this release::No database change."
+  "${compose[@]}" stop "${workers[@]}"
+fi
 "${compose[@]}" run --rm migrate
-"${compose[@]}" up -d --remove-orphans \
+
+# Create one more container of a service from the new image, not started yet.
+# Sets old_ids (still serving) and new_id.
+create_beside() {
+  local service="$1" count
+  "${compose[@]}" rm -f "${service}" >/dev/null   # stopped leftovers only
+  old_ids="$("${compose[@]}" ps -aq "${service}")"
+  count="$(grep -c . <<<"${old_ids}" || true)"
+  "${compose[@]}" up --no-start --no-deps --no-recreate --scale "${service}=$((count + 1))" "${service}"
+  new_id="$("${compose[@]}" ps -aq "${service}" | grep -vxF -e "${old_ids:-none}" || true)"
+  [[ "$(grep -c . <<<"${new_id}" || true)" == 1 ]] || { echo "Could not create a second ${service}" >&2; return 1; }
+}
+retire() {
+  local id
+  for id in "$@"; do
+    # Longer than gunicorn's --graceful-timeout, so running requests finish.
+    docker stop -t 35 "${id}" >/dev/null
+    docker rm "${id}" >/dev/null
+  done
+}
+# Tell the running nginx which backend to use. "backend" is every backend
+# container; a container's own name is exactly one. Naming one keeps visitors off
+# a backend that is still starting, and off one that is about to stop.
+send_visitors_to() {
+  local id
+  for id in $("${compose[@]}" ps -q --status running frontend); do
+    docker exec "${id}" sh -c "sed -i 's|set \\\$backend_upstream .*|set \\\$backend_upstream $1:8000;|' /etc/nginx/conf.d/default.conf && nginx -t -q && nginx -s reload"
+  done
+}
+name_of() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+
+# However this script ends, remove a half-started container and point nginx back
+# at the general name, which then means whichever backend is left.
+incoming=""
+undo() {
+  [[ -z "${incoming}" ]] || docker rm -f "${incoming}" >/dev/null 2>&1 || true
+  send_visitors_to backend >/dev/null 2>&1 || true
+}
+trap undo EXIT
+
+create_beside backend
+incoming="${new_id}"
+[[ -z "${old_ids}" ]] || send_visitors_to "$(name_of "$(head -1 <<<"${old_ids}")")"
+docker start "${new_id}" >/dev/null
+for _ in $(seq 60); do
+  health="$(docker inspect -f '{{.State.Health.Status}}' "${new_id}")"
+  [[ "${health}" == healthy ]] && break
+  sleep 2
+done
+if [[ "${health}" != healthy ]]; then
+  docker logs --tail 40 "${new_id}" >&2 || true
+  echo "The new backend did not become ready in 2 minutes; the old one was left as it was." >&2
+  exit 1
+fi
+send_visitors_to "$(name_of "${new_id}")"
+incoming=""
+sleep 2   # nginx reloads in the background
+# shellcheck disable=SC2086  # one id per word
+retire ${old_ids}
+send_visitors_to backend
+
+# The frontend only when it changed. Caddy looks its address up for every new
+# connection and tries the next one when a container refuses, so two may overlap.
+frontend_id="$("${compose[@]}" ps -q --status running frontend | head -1)"
+if [[ -z "${frontend_id}" \
+  || "$(docker inspect -f '{{.Image}}' "${frontend_id}")" != "$(docker image inspect -f '{{.Id}}' portfolio-saas-frontend:latest)" \
+  || "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.config-hash"}}' "${frontend_id}")" != "$("${compose[@]}" config --hash=frontend | awk '{print $2}')" ]]; then
+  create_beside frontend
+  incoming="${new_id}"
+  # A page from one version may ask the other for its scripts, so each gets the
+  # other's. The old files come from the old image, not the old container, which
+  # would drag every earlier release's files along for ever.
+  if [[ -n "${old_ids}" ]]; then
+    assets="$(mktemp -d)"
+    old_image="$(docker create "$(docker inspect -f '{{.Image}}' "$(head -1 <<<"${old_ids}")")")"
+    docker cp -q "${new_id}:/usr/share/nginx/html/assets" "${assets}/new"
+    docker cp -q "${old_image}:/usr/share/nginx/html/assets" "${assets}/old"
+    docker rm "${old_image}" >/dev/null
+    docker cp -q "${assets}/old/." "${new_id}:/usr/share/nginx/html/assets/"
+    for id in ${old_ids}; do docker cp -q "${assets}/new/." "${id}:/usr/share/nginx/html/assets/"; done
+    rm -rf "${assets}"
+  fi
+  docker start "${new_id}" >/dev/null
+  for attempt in $(seq 30); do
+    docker exec "${new_id}" wget -q -O /dev/null http://127.0.0.1/ && break
+    [[ "${attempt}" != 30 ]] || { echo "The new frontend did not answer; the old one was left as it was." >&2; exit 1; }
+    sleep 1
+  done
+  incoming=""
+  # shellcheck disable=SC2086
+  retire ${old_ids}
+fi
+
+# Everything else. `migrate` is left out, and so are the dependencies on it: with
+# them, Compose ran the whole 27-second migrate step a second time here.
+mapfile -t services < <("${compose[@]}" config --services | grep -vx migrate)
+"${compose[@]}" up -d --no-deps --remove-orphans \
   --scale "celery_worker_archive=${archive_worker_enabled}" \
-  --scale "celery_worker_codal=${codal_worker_enabled}"
+  --scale "celery_worker_codal=${codal_worker_enabled}" \
+  "${services[@]}"
 "${compose[@]}" exec -T backend python manage.py check --deploy --fail-level WARNING
 "${compose[@]}" exec -T backend python manage.py migrate --check
 curl -fsS --retry 12 --retry-delay 5 "https://${domain}/api/health/ready/"
