@@ -94,7 +94,8 @@ _TO_MILLION_RIAL = {
 
 
 def _million_rial(fact):
-    # Fixed-point text: `str(Decimal)` can print "5E-7", which the page reads as no number.
+    # Fixed-point text: `str(Decimal)` can print "5E-7", or "0E-12" for a stored zero,
+    # which the page and the figures check read as no number.
     return format(fact.numeric_value * _TO_MILLION_RIAL[fact.unit], "f")
 
 
@@ -162,7 +163,7 @@ def _monthly_sales(symbol, start, end, *, latest=None):
             "date": day.isoformat(),
             "period_start_jalali": fact.period_start,
             "period_end_jalali": period_end,
-            "value": str(fact.numeric_value),
+            "value": _million_rial(fact),
             "source_url": safe_codal_link(report.announcement.link),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
