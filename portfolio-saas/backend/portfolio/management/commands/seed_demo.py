@@ -1,7 +1,8 @@
 """Create a demo user and E2E test users with accounts, holdings, and seed prices.
 
 Lets the app show real data immediately on first boot, before the price cron
-has run. Idempotent: only creates the demo and E2E users if they don't exist.
+has run. Idempotent: only creates the demo and E2E users if they don't exist,
+and confirms the address of any seeded earlier without one.
 DEBUG-only.
 """
 
@@ -108,7 +109,13 @@ class Command(BaseCommand):
             Account.objects.get_or_create(user=admin_user, name="Main Portfolio")
             self.stdout.write(self.style.SUCCESS(f"Admin ready -> {ADMIN_EMAIL}"))
 
-
+        # get_or_create skips UserManager.create_user, which is what confirms an
+        # operator-made address, and login refuses an unconfirmed one. Runs every
+        # time so users seeded before this line existed are repaired too.
+        User.objects.filter(
+            email__in=[DEMOFREE_EMAIL, DEMOPRO_EMAIL, ADMIN_EMAIL],
+            email_confirmed_at__isnull=True,
+        ).update(email_confirmed_at=timezone.now())
 
     def _seed_holdings(self, user, holdings, asset_map):
         account = Account.objects.create(user=user, name="Main Portfolio")
