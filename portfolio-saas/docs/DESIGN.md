@@ -168,14 +168,16 @@ beside money split, holdings, performance and cost.
 ### 6.1 Your portfolio against the market · سبد شما در برابر بازار
 
 - **Shows:** a line chart beside a table (1.25 to 1 in width).
-- **Periods:** Today, 1 month, 3 months, 1 year. Opens on 1 year.
+- **Periods:** Today, 1 month, 3 months, 1 year, All. Opens on 1 year.
+- **All** (همه) runs from the day tracking began here, 30 days at least. The subtitle names
+  that first day ("Since 7 Mordad 1405"), because All can be shorter than 1 year.
 - **Lines:** you, 18k gold, Emami coin, dollar, euro, stock index, Bitcoin. Gold, dollar and
   index are on at first; a checkbox in the table row switches a line.
 - **Table,** sorted by growth: asset, growth, a small bar, and "Your lead" (شما در برابر آن)
   in points. Your own row is highlighted and bold.
 - **Subtitle:** one sentence with the answer, such as "Over 1 year: 6 points ahead of gold,
   21 ahead of the dollar".
-- **API:** `GET /api/analytics/benchmarks/?window=1|30|90|365`. Its longer windows open a few
+- **API:** `GET /api/analytics/benchmarks/?window=1|30|90|365|all`. Its longer windows open a few
   days early, so `pages/home/growth.js` starts each line on the last day at or before N days
   ago, as the holdings do. A line runs to the last daily close and the holdings to the newest
   price, so gold can read 68.6% here and 67.9% there; the card says so.
@@ -189,7 +191,7 @@ beside money split, holdings, performance and cost.
   Beside it, "What changed the total?" (چه چیزی کل را تغییر داد؟): the six largest effects,
   one line for the others, and the sum, with bars going left for a fall and right for a
   rise.
-- **Periods:** the same four. Opens on Today.
+- **Periods:** Today, 1 month, 3 months, 1 year (no All). Opens on Today.
 - **House:** off at first, because it would cover the map. A checkbox adds it.
 - **API:** `items` of `GET /api/valuation/` give name, type and value;
   `GET /api/valuation/changes/` gives the change and the effect of each holding.
@@ -280,6 +282,9 @@ canvas tile cannot take focus or speak its label. `MiniTrend` is the small trend
 **Lines**
 
 - You: 3.5 px. Others: 1.8 px. Straight, not smoothed, no dots.
+- In Persian, an axis over half a year or longer names months («مهر») where they begin, with
+  the year on a second line under the first name and where it changes. Three names on a phone,
+  seven elsewhere (`monthTicks` in `format.js`). English keeps "2026-03".
 - One percent axis, about five grid lines, the zero line in `--c-muted`.
 - The name stands at the end of its line, at least 18 px from the next, joined by a short
   line if it had to move. The names replace the legend.
@@ -327,8 +332,10 @@ both hold that.
 - The layout mirrors. Use `start` / `end` spacing, never left / right.
 - Charts and the map run left to right in both languages; time goes to the right. Text
   inside a tile follows its language.
-- Amounts, signs, percent and currency marks stay together as one left-to-right piece. The
-  helpers in `format.js` do this already.
+- Amounts, signs, percent and currency marks stay together as one piece. The helpers in
+  `format.js` do this already.
+- Toman is the word «تومان» after the number («۱٬۵۰۰ تومان»), in tables too; Rial is ﷼. Both
+  come from `iranian` in `format.js`. English says T.
 - The drawing uses **Persian digits** (۱۲۳) in Persian. The app prints Latin digits
   everywhere today. Change it once in `format.js`, for every page, never on one card.
 - Large amounts use «میلیون» and «میلیارد», not M and B. Dates use the Persian calendar.

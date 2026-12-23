@@ -510,6 +510,19 @@ def test_gold_and_euro_lines_are_drawn_in_every_window(at, catalog, account, win
     assert last["emami_coin"] > last["gold_18k_gram"] > last["euro_cash"] > last["usd_cash"] > 100
 
 
+def test_all_runs_from_the_day_tracking_began_and_keeps_every_line(at, catalog, account):
+    now = at(WEDNESDAY, hour=20)
+    _market(now, WEDNESDAY)
+    Account.objects.filter(pk=account.pk).update(tracking_started_at=now - dt.timedelta(days=140))
+    hold(account, catalog["kama_stock"], 100)
+    tick(catalog["kama_stock"], 5000, now)
+
+    data = get(account.user, "/api/analytics/benchmarks/", window="all").data
+
+    assert data["requested_window_days"] == 140
+    assert data["unavailable"] == []
+
+
 def test_a_line_that_starts_late_is_left_out_not_compared(at, catalog, account):
     now = at(WEDNESDAY, hour=20)
     _market(now, WEDNESDAY)

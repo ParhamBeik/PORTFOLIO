@@ -173,7 +173,7 @@ function HoldingsBody({ data, activeId, onOpen }) {
       header: "Portfolio",
       mobile: "hide",
       render: (r) => (
-        <span dir="auto" className="inline-block max-w-[9rem] truncate align-bottom" title={r.item.account_name || ""}>
+        <span dir="auto" className="inline-block max-w-[9rem] sm:max-w-[7rem] xl:max-w-[9rem] truncate align-bottom" title={r.item.account_name || ""}>
           {r.item.account_name || "—"}
         </span>
       ),

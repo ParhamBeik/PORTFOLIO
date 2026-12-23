@@ -16,6 +16,8 @@ import {
   pct,
   perSqm,
   quantity,
+  signedMoney,
+  signedPct,
   signedToman,
   toman,
   unitPrice,
@@ -166,12 +168,10 @@ function RangeChange({ points, basis, range, flows }) {
   const tone = toneClass(toneFor(diff));
   return (
     <div className="mb-3 flex flex-wrap items-baseline gap-x-2 text-sm" data-testid="dashboard-trend-change">
-      {/* Left-to-right as one unit: in Persian the sign and the percent
-          otherwise reorder into "(0%+) 0 T+". */}
-      <bdi dir="ltr" className={`tabular font-semibold ${tone}`}>
-        {diff >= 0 ? "+" : "−"}{money(Math.abs(diff), basis)}
-        {rel != null && ` (${diff >= 0 ? "+" : "−"}${pct(Math.abs(rel))})`}
-      </bdi>
+      {/* Read in the page's direction; each figure keeps its own sign. */}
+      <span className={`tabular font-semibold ${tone}`}>
+        {signedMoney(diff, basis)}{rel != null && ` (${signedPct(rel)})`}
+      </span>
       <span className="text-muted">{t(RANGE_WORD[range] || "")}</span>
       {moved !== 0 && (
         <span className="text-xs text-muted" data-testid="dashboard-trend-flows">

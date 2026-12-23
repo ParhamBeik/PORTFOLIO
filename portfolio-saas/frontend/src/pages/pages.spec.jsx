@@ -72,6 +72,7 @@ vi.mock("../components/PortfolioContext.jsx", () => ({
 }));
 
 import * as api from "../api.js";
+import { date } from "../format.js";
 import { WorthProvider } from "../components/Worth.jsx";
 
 const Home = () => <MemoryRouter><WorthProvider><Dashboard /></WorthProvider></MemoryRouter>;
@@ -318,6 +319,30 @@ describe("Page Rendering Tests", () => {
     api.benchmarks.mockRejectedValue(Object.assign(new Error("No priced holdings to compare yet."), { status: 400 }));
     await renderHoldings({ items: HELD.slice(2) });
     expect(await screen.findByTestId("home-market-empty")).toBeInTheDocument();
+  });
+
+  it("compares over All, says since when, and names a line it leaves out", async () => {
+    const day = (ago) => `${new Date(Date.now() - ago * 86400000).toISOString().slice(0, 10)}T00:00:00+00:00`;
+    api.benchmarks.mockImplementation(async (_account, { window }) => ({
+      requested_window: window, requested_window_days: window === "all" ? 144 : window,
+      labels: { portfolio: "Your portfolio", gold_18k_gram: "18k gold" },
+      series: [
+        { x: day(150), portfolio: 90, gold_18k_gram: 100 },
+        { x: day(144), portfolio: 100, gold_18k_gram: 100 },
+        { x: day(0), portfolio: 120, gold_18k_gram: 110 },
+      ],
+      unavailable: window === "all" ? [{ key: "euro_cash", label: "Euro", reason: "its history starts after this window does" }] : [],
+    }));
+    await renderHoldings({ items: HELD });
+    fireEvent.click(await screen.findByTestId("home-market-period-all"));
+    await waitFor(() => expect(api.benchmarks).toHaveBeenLastCalledWith(1, { window: "all" }));
+    expect(await screen.findByTestId("home-market-all")).toBeInTheDocument();
+    // From the day tracking began, not from the server's spare days before it.
+    expect(screen.getByTestId("home-market-table")).toHaveTextContent("+20%");
+    expect(screen.getByTestId("home-market")).toHaveTextContent(`Since ${date(day(144))}: 10 points ahead of gold.`);
+    expect(screen.getByTestId("home-market")).toHaveTextContent("Euro not shown: its history starts after this window does.");
+    expect(screen.queryByTestId("home-market-short")).toBeNull();
+    expect(screen.queryByTestId("home-map-period-all")).toBeNull();
   });
 
   it("builds the table one target at a time and follows adds and removals", async () => {

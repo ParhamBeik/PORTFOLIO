@@ -22,6 +22,13 @@ test("a history shorter than the period says so", () => {
   assert.equal(start.slice(0, 10), "2026-10-01");
 });
 
+test("All starts where the server says tracking began, whatever its length", () => {
+  const series = [row("2026-07-28", 100, 100), row("2026-08-01", 110, 100), row("2026-12-23", 121, 100)];
+  const { start, short } = growthSince(series, 144, today); // requested_window_days
+  assert.equal(start.slice(0, 10), "2026-08-01");
+  assert.equal(short, false);
+});
+
 test("a line without a price at either end stays empty, never zero", () => {
   const { lines } = growthSince([{ x: "last_close", you: 100, gold: null }, { x: "now", you: 101, gold: 100 }], 0);
   assert.equal(lines.at(-1).gold, null);

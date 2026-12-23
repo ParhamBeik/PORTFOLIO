@@ -11,7 +11,7 @@
 // Money is Toman. The backend serializes Decimals as strings — Number() them.
 
 import { currentLang, localDigits, translate } from "./i18n.js";
-import { jalaliLabel, toJalali } from "./jalali.js";
+import { JALALI_MONTHS, jalaliLabel, toJalali } from "./jalali.js";
 
 /** User-facing performance metric names (API fields remain twr / xirr). */
 export const perfLabel = {
@@ -33,15 +33,26 @@ export const num = (n, d = 2) =>
 // "T 30,702,452,972". LRI…PDI keeps the amount one left-to-right unit.
 const ltr = (text) => "\u2066" + localDigits(text) + "\u2069";
 
+/**
+ * Iranian money: the digits and the unit after them. Every Toman and Rial amount
+ * is written here. English says "T"; Persian says the word, and a word reads from
+ * the right, so there the whole amount is one right-to-left piece (RLI) around
+ * digits that keep their sign on the left.
+ */
+const iranian = (digits, unit = "toman") => {
+  if (currentLang() !== "fa") return ltr(digits + (unit === "rial" ? " ﷼" : "\u00a0T"));
+  return `\u2067${ltr(digits)}\u00a0${unit === "rial" ? "﷼" : "تومان"}\u2069`;
+};
+
 export const toman = (n) =>
-  bad(n) ? "—" : ltr(Number(n).toLocaleString("en-US", nf(0)) + "\u00a0T");
+  bad(n) ? "—" : iranian(Number(n).toLocaleString("en-US", nf(0)));
 
 // ﷼ is a strong right-to-left character, so whatever follows it in the same
 // line is laid out right-to-left too: the watchlist printed "9,190 ﷼ ·
 // 1405-07-22" as "22-07-1405". LRI…PDI isolates the amount so it cannot
 // reorder its neighbours.
 export const rial = (n) =>
-  bad(n) ? "—" : ltr(Number(n).toLocaleString("en-US", nf(0)) + " ﷼");
+  bad(n) ? "—" : iranian(Number(n).toLocaleString("en-US", nf(0)), "rial");
 
 /**
  * Money in the basis the user picked, which is NOT always Toman.
@@ -52,8 +63,8 @@ export const rial = (n) =>
  * where rounding to the unit is a visible 0.5% error on a small holding.
  */
 const BASIS_MONEY = {
-  nominal_toman: (v) => ltr(v.toLocaleString("en-US", nf(0)) + "\u00a0T"),
-  real_toman: (v) => ltr(v.toLocaleString("en-US", nf(0)) + "\u00a0T"),
+  nominal_toman: toman,
+  real_toman: toman,
   usd_denominated: (v) => ltr("$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })),
   usdt_denominated: (v) => ltr(v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " USDT"),
 };
@@ -66,7 +77,7 @@ export const money = (n, basis) =>
  * has. An alert set at 1,234.5 must not be shown as 1,235.
  */
 export const exactPrice = (n, unit) =>
-  bad(n) ? "—" : ltr(num(n, 4) + (unit === "rial" ? " ﷼" : "\u00a0T"));
+  bad(n) ? "—" : iranian(num(n, 4), unit);
 
 // Decimals that keep `significant` digits of a small number, never fewer than `min`.
 const fractionDigits = (v, significant, min) =>
@@ -105,7 +116,7 @@ export const unitPrice = (n, currency, basis = "nominal_toman") => {
   // Same rule for Iranian money: a coin quoted at 0.4 Toman is not "0 T".
   if (!bad(n) && Number(n) !== 0 && Math.abs(Number(n)) < 100) {
     const digits = Number(n).toLocaleString("en-US", nf(fractionDigits(Number(n), 4, 2)));
-    return ltr(digits + (currency === "rial" ? " ﷼" : "\u00a0T"));
+    return iranian(digits, currency);
   }
   return currency === "rial" ? rial(n) : toman(n);
 };
@@ -122,11 +133,13 @@ export const pctShare = (f, d = 1) => {
 };
 
 // The sign goes inside the left-to-right run: outside it, a Persian page drew
-// "23,200,000 T+" and "5%+".
+// "23,200,000 T+" and "5%+". An amount in Persian holds that run inside a
+// right-to-left one, so the sign joins the first run found, not the outside.
 const signed = (fn) => (v) => {
   if (bad(v)) return "—";
-  const text = fn(v).replace(/^\u2066|\u2069$/g, "");
-  return ltr((Number(v) > 0 ? "+" : "") + text);
+  const text = fn(v);
+  const run = text.includes("\u2066") ? text : ltr(text);
+  return Number(v) > 0 ? run.replace("\u2066", "\u2066+") : run;
 };
 
 /**
@@ -258,6 +271,32 @@ export const dateTick = (iso, long = false) => {
     ? dtf({ year: "numeric", month: "2-digit" }).format(d).replace("/", "-")
     : dtf({ month: "short", day: "2-digit" }).format(d);
 };
+
+/**
+ * Month names for a long Persian time axis: Map of point index -> label. English
+ * keeps `dateTick`, and so does a span with fewer than two month starts (null).
+ *
+ * A name stands where its month begins, at most `most` of them, evenly apart. The
+ * year goes on a second line, only on the first name and where it changes: beside
+ * the month it made every label too wide for a phone.
+ */
+export function monthTicks(days, most) {
+  if (currentLang() !== "fa" || !days?.length || days.some((d) => isNaN(new Date(d)))) return null;
+  const at = days.map((d) => toJalali(d));
+  const starts = at
+    .map((_, i) => i)
+    // A name at the right edge would be cut in half.
+    .filter((i) => i > 0 && at[i].jm !== at[i - 1].jm && i < days.length * 0.95);
+  if (starts.length < 2) return null;
+  const step = Math.ceil(starts.length / most);
+  let year = null;
+  return new Map(starts.filter((_, n) => n % step === 0).map((i) => {
+    const { jy, jm } = at[i];
+    const label = translate(JALALI_MONTHS[jm - 1]) + (jy === year ? "" : `\n${localDigits(String(jy))}`);
+    year = jy;
+    return [i, label];
+  }));
+}
 
 /** Reason codes and enum values arrive snake_case; render them readably. */
 /** Time-series charts: show time when the span is short, month when long. */
@@ -432,7 +471,8 @@ export const quantity = (n, step) => {
 export const area = (sqm) => (bad(sqm) ? "—" : ltr(num(sqm, 2) + " m²"));
 
 /** Real-estate unit price: what one square meter costs, e.g. "100,000,000 T / m²". */
-export const perSqm = (n, basis) => (bad(n) ? "—" : ltr(money(n, basis) + " / m²"));
+export const perSqm = (n, basis) => (bad(n) ? "—"
+  : `${currentLang() === "fa" ? "\u2067" : "\u2066"}${money(n, basis)} / m²\u2069`);
 
 /**
  * The current price of one unit of a valuation row, in the basis the row is in.

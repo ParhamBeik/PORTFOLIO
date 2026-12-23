@@ -18,6 +18,9 @@ import {
   signedToman,
   indexPoint,
   date,
+  exactPrice,
+  monthTicks,
+  perSqm,
 } from "./format.js";
 import { loadDictionary, setLang, translate } from "./i18n.js";
 
@@ -116,7 +119,7 @@ test("Persian mode: Jalali dates, Persian digits for counts, context keys", () =
     // Every formatter, not one card: digits, separators, percent, signs.
     assert.equal(num(1234567.5), "۱٬۲۳۴٬۵۶۷٫۵");
     assert.equal(pct(0.125), "۱۲٫۵٪");
-    assert.equal(toman(1500000), "\u2066۱٬۵۰۰٬۰۰۰\u00a0T\u2069");
+    assert.equal(toman(1500000), "\u2067\u2066۱٬۵۰۰٬۰۰۰\u2069\u00a0تومان\u2069");
     assert.equal(signedPct(-0.02), "\u2066-۲٪\u2069");
     assert.equal(tomanCompact(1500000000), "۱٫۵ میلیارد");
     assert.equal(num(null), "—");
@@ -124,6 +127,45 @@ test("Persian mode: Jalali dates, Persian digits for counts, context keys", () =
     setLang("en");
   }
   assert.equal(date("2026-07-20T08:00:00Z"), "20 Jul 2026");
+});
+
+test("Persian amounts say تومان, right to left, and Rial stays Rial", () => {
+  setLang("fa");
+  try {
+    const amount = (digits, unit) => `\u2067\u2066${digits}\u2069\u00a0${unit}\u2069`;
+    assert.equal(money(12500, "nominal_toman"), amount("۱۲٬۵۰۰", "تومان"));
+    assert.equal(unitPrice(0.4123, "toman"), amount("۰٫۴۱۲۳", "تومان"));
+    assert.equal(exactPrice("1234.5000", "toman"), amount("۱٬۲۳۴٫۵", "تومان"));
+    // The sign stays with the digits, on their left.
+    assert.equal(signedToman(1000), amount("+۱٬۰۰۰", "تومان"));
+    assert.equal(signedToman(-1000), amount("-۱٬۰۰۰", "تومان"));
+    assert.equal(rial(3000), amount("۳٬۰۰۰", "﷼"));
+    assert.equal(unitPrice(12.5, "rial"), amount("۱۲٫۵", "﷼"));
+    assert.equal(exactPrice(1650.5, "rial"), amount("۱٬۶۵۰٫۵", "﷼"));
+    assert.equal(perSqm(1000), `\u2067${amount("۱٬۰۰۰", "تومان")} / m²\u2069`);
+    // A foreign amount is untouched.
+    assert.equal(money(5, "usd_denominated"), "\u2066$۵٫۰۰\u2069");
+  } finally {
+    setLang("en");
+  }
+});
+
+test("a long Persian axis names months where they begin, with the year only where it changes", () => {
+  // 400 days from 1 Dey 1404 to early Bahman 1405.
+  const days = Array.from({ length: 400 }, (_, i) => new Date(Date.UTC(2025, 11, 22) + i * 86400000).toISOString());
+  assert.equal(monthTicks(days, 3), null); // English keeps its own ticks
+  setLang("fa");
+  try {
+    const few = [...monthTicks(days, 3)];
+    assert.equal(few.length, 3);
+    assert.deepEqual(few.map(([, label]) => label), ["بهمن\n۱۴۰۴", "خرداد\n۱۴۰۵", "مهر"]);
+    assert.equal(date(days[few[0][0]]), "۱ بهمن ۱۴۰۴");
+    assert.ok(monthTicks(days, 7).size <= 7);
+    assert.equal(monthTicks(days.slice(0, 40), 7), null); // one month start is not an axis
+    assert.equal(monthTicks(["last_close", "now"], 7), null);
+  } finally {
+    setLang("en");
+  }
 });
 
 test("a tiny but real share reads <0.1%, never 0%", () => {

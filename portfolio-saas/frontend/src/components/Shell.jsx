@@ -261,7 +261,7 @@ function BottomTabs({ demo }) {
 /**
  * Toman / USD. Two options behind a dropdown cost two taps and hid the other
  * choice; a segmented switch shows both and changes in one. Symbols on a phone,
- * words from `sm` up; the full name is always the accessible label.
+ * words from `sm` up (Persian has no letter for Toman, so it is the word there too); the full name is always the accessible label.
  */
 function BasisToggle({ basis, setBasis }) {
   const t = useT();
@@ -278,7 +278,7 @@ function BasisToggle({ basis, setBasis }) {
           onClick={() => setBasis(v)}
           className="app-basis-btn"
         >
-          <span aria-hidden="true" className="sm:hidden">{v === "usd_denominated" ? "$" : "T"}</span>
+          <span aria-hidden="true" className="sm:hidden">{v === "usd_denominated" ? "$" : t("T")}</span>
           <span aria-hidden="true" className="hidden sm:inline">{t(l)}</span>
         </button>
       ))}
