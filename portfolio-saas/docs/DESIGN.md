@@ -362,6 +362,8 @@ one sentence, then the chart and table of 6.1. It has two questions, and never m
   same Toman on the same days (`GET /api/comparison/?view=purchases`). The chart is in Toman,
   with a thin line for the money put in, so a new purchase is not read as a gain. The card says
   what share of your holdings it counts and names each holding left out, with the reason.
+  An old share purchase is drawn from adjusted prices, so its line can start below what was
+  paid. When it does, by more than 5%, one sentence says so; the end and the table are right.
 - **What I hold now** (دارایی‌های امروز من): the 6.1 card itself. It opens here only when no
   purchase has a day and a price, and says that it is not what the purchases did.
 

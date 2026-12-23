@@ -676,6 +676,21 @@ def test_a_purchase_buys_gold_at_the_price_of_its_own_tehran_day(
     assert lines["gold_18k_gram"]["value"] == pytest.approx(210 * priced_now[1], rel=1e-3)
 
 
+def test_a_share_drawn_below_its_cost_says_so(compared, priced_now):
+    """Adjusted closes sit under the price paid; the live end of the line does not."""
+    from django.db.models import F
+    from marketdata.models import MarketCandle
+
+    data, before = _purchases(compared)
+    assert data["starts_low"] is False
+    MarketCandle.objects.filter(symbol="کاما").update(close_price=F("close_price") / 2)
+    data, after = _purchases(compared)
+
+    assert data["starts_low"] is True
+    assert data["series"][0]["portfolio"] == pytest.approx(50_000, rel=1e-2)
+    assert after["portfolio"] == before["portfolio"]
+
+
 def test_a_position_sold_in_parts_leaves_nothing_behind():
     from types import SimpleNamespace
 

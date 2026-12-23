@@ -105,7 +105,7 @@ const messages = [
 const putIn = (i) => (i < 120 ? 900000000 : i < 260 ? 1300000000 : 1650000000);
 const purchases = {
   since: iso(today - 399 * DAY), put_in: 1650000000, counted_value: 2310000000, held_value: 3080000000,
-  basis: "nominal_toman", index_date: iso(today - 3 * DAY),
+  basis: "nominal_toman", starts_low: true, index_date: iso(today - 3 * DAY),
   series: Array.from({ length: 400 }, (_, i) => {
     const grown = (by) => Math.round(putIn(i) * (1 + (by * i) / 399 + Math.sin(i / 9) * 0.015));
     return { x: iso(today - (399 - i) * DAY), portfolio: grown(0.4), gold_18k_gram: grown(0.52), emami_coin: grown(0.47), usd_cash: grown(0.24), euro_cash: grown(0.26), tse_index: grown(0.12), put_in: putIn(i) };

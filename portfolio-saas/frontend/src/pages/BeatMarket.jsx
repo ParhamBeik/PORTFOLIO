@@ -135,6 +135,7 @@ function Lines({ data }) {
       <div className="mt-4 space-y-1 text-[13px] text-muted">
         <p>{t("Each line is the same Toman, on the days you really bought. A step up is new money, not a gain. What you sold is out of every line, and cash dividends are not counted.")}</p>
         {late && <p className="text-[var(--c-warn-text)]" data-testid="beat-late">{t("Your line starts on {date}, because daily prices of something you bought start there. The table covers the whole time.", { date: date(late) })}</p>}
+        {data.starts_low && <p data-testid="beat-starts-low">{t("The start of your line can sit below what you paid, because past share prices are already lowered for later dividends and new shares. The end of the line and the table are not affected.")}</p>}
         {data.index_date && <p>{t("The stock index runs to its last close, {date}.", { date: date(data.index_date) })}</p>}
         <NotShown rows={data.unavailable} />
       </div>

@@ -46,6 +46,8 @@ MAX_TARGETS = 6
 #: not an asset: it comes from MarketIndexData, like the benchmark chart's.
 YARDSTICKS = ("gold_18k_gram", "emami_coin", "usd_cash", "euro_cash")
 INDEX_KEY = "tse_index"
+#: A share drawn under this part of its cost on its first day gets a sentence.
+_LOW_START = 0.95
 #: Below the smallest quantity the ledger can hold (six decimals).
 _NO_UNITS = Decimal("1e-9")
 #: Days a chart is sent with. Ten years of days is ten times what it can draw.
@@ -912,8 +914,19 @@ def _purchase_lines(lots, assets, panel, filled, usable, prices) -> dict:
 
     you = pd.Series(0.0, index=index)
     worth = 0.0
+    starts_low = False
     for key, held in lots.items():
         units = running([(bought_on(lot), float(lot["units"])) for lot in held])
+        if is_tse_priced(assets[key]):
+            # Adjusted closes are lowered for every later dividend and capital
+            # increase, so an old purchase is drawn below what was paid for it.
+            # The last day is live price times real units, and is not.
+            drawn_at = (units * filled[key]).where(units > 0).first_valid_index()
+            paid = running([(bought_on(lot), float(lot["spent"])) for lot in held])
+            if drawn_at is not None:
+                starts_low |= bool(
+                    units[drawn_at] * filled[key][drawn_at] < _LOW_START * paid[drawn_at]
+                )
         # A day one of them has no price for is a gap in the line, not a dip.
         you += (units * filled[key]).where(units > 0, 0.0)
         worth += float(units.iloc[-1]) * _live_tomans(assets[key], prices)
@@ -955,6 +968,7 @@ def _purchase_lines(lots, assets, panel, filled, usable, prices) -> dict:
         "since": first.date().isoformat(),
         "put_in": round(total),
         "counted_value": round(worth),
+        "starts_low": starts_low,
         "series": [
             {"x": stamp.date().isoformat(), **{
                 key: None if pd.isna(value) else round(value) for key, value in row.items()

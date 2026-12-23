@@ -445,6 +445,7 @@ describe("Page Rendering Tests", () => {
     const { unmount } = render(page);
     expect(await screen.findByTestId("beat-answer")).toHaveTextContent("Your purchases beat the dollar, but not gold.");
     expect(screen.getByTestId("beat-share")).toHaveTextContent("50%");
+    expect(screen.queryByTestId("beat-starts-low")).toBeNull();
     expect(screen.getByTestId("beat-left-out")).toHaveTextContent("Kama");
     unmount();
 

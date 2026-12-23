@@ -1126,6 +1126,7 @@ export default {
   "Your purchases against the same money in gold, the dollar and the stock index": "خریدهای شما در برابر همان پول در طلا، دلار و شاخص بورس",
   "Each line is the same Toman, on the days you really bought. A step up is new money, not a gain. What you sold is out of every line, and cash dividends are not counted.": "هر خط همان مبلغ به تومان است، در همان روزهایی که واقعاً خرید کرده‌اید. پلهٔ رو به بالا پول تازه است، نه سود. آنچه فروخته‌اید در هیچ خطی نیست و سود نقدی سهام حساب نشده است.",
   "Your line starts on {date}, because daily prices of something you bought start there. The table covers the whole time.": "خط شما از {date} شروع می‌شود، چون قیمت روزانهٔ یکی از خریدهایتان از آن روز موجود است. جدول کل مدت را نشان می‌دهد.",
+  "The start of your line can sit below what you paid, because past share prices are already lowered for later dividends and new shares. The end of the line and the table are not affected.": "ابتدای خط شما ممکن است پایین‌تر از پولی باشد که داده‌اید، چون قیمت‌های گذشتهٔ سهام به‌خاطر سودها و سهام جدید بعدی پایین آورده شده‌اند. این روی انتهای خط و جدول اثری ندارد.",
   "The stock index runs to its last close, {date}.": "شاخص بورس تا آخرین قیمت پایانی آن، {date}، است.",
   "it has no price on a day you bought something": "در یکی از روزهای خرید شما قیمت ندارد",
   "No purchase here has a day and a price that can be replayed.": "اینجا خریدی با روز و قیمت مشخص نیست که بتوان دوباره حسابش کرد.",
