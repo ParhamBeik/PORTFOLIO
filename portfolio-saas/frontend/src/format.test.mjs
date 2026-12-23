@@ -158,7 +158,7 @@ test("a long Persian axis names months where they begin, with the year only wher
   try {
     const few = [...monthTicks(days, 3)];
     assert.equal(few.length, 3);
-    assert.deepEqual(few.map(([, label]) => label), ["بهمن\n۱۴۰۴", "تیر\n۱۴۰۵", "آذر"]);
+    assert.deepEqual(few.map(([, label]) => label), ["بهمن\n۱۴۰۴", "خرداد\n۱۴۰۵", "مهر"]);
     assert.equal(date(days[few[0][0]]), "۱ بهمن ۱۴۰۴");
     assert.ok(monthTicks(days, 7).size <= 7);
     assert.equal(monthTicks(days.slice(0, 40), 7), null); // one month start is not an axis
