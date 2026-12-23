@@ -88,6 +88,7 @@ Only living docs are kept; finished plans and dated audits live in git history.
 |---|---|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | you need the layering and where code belongs |
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | touching prices/units, warehouse safeguards, latency, operator commands |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | building or restyling any page |
 | [`docs/STORAGE-POLICY.md`](docs/STORAGE-POLICY.md) | changing anything that stores data |
 | [`docs/QUOTA.md`](docs/QUOTA.md) | touching BrsApi calls or quota |
 | [`docs/DATA-SOURCES.md`](docs/DATA-SOURCES.md) | adding or changing a price origin |
