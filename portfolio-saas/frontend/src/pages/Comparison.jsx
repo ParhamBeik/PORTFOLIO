@@ -19,6 +19,7 @@ import {
 } from "../components/ui.jsx";
 import { humanize, isolate, num, rial, signedPct, toman } from "../format.js";
 import { useApi } from "../useApi.js";
+import BeatMarket from "./BeatMarket.jsx";
 
 // Refusals that mean "nothing paid on record yet", not "something broke".
 const NEEDS_COST = new Set(["no_recorded_cost", "no_purchase_history"]);
@@ -393,6 +394,13 @@ export default function Comparison() {
   return (
     <div>
       <PageHeader title="Compare" />
+      <div className="mb-3 sm:mb-[18px]">
+        <BeatMarket
+          key={activeId ?? "all"}
+          activeId={activeId}
+          nameOf={(key) => choices.data?.targets?.find((o) => o.key === key)?.label || humanize(key)}
+        />
+      </div>
       <Card
         title="Same money elsewhere"
         subtitle="Every purchase you actually made — same dates, same amounts — replayed into something else."

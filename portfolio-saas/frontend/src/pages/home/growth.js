@@ -30,3 +30,19 @@ export function growthSince(series, days, today = new Date()) {
   });
   return { lines, start: base.x, short };
 }
+
+/**
+ * "Did it beat gold and the dollar?", from growth fractions by line key.
+ * `split` is one of each; `won` / `lost` is an answer for one of the two only.
+ * Level is not a win. Null when there is nothing to compare with.
+ */
+export function verdict(growth) {
+  const you = growth.portfolio;
+  const known = ["gold_18k_gram", "usd_cash"].filter((key) => growth[key] != null);
+  if (you == null || !known.length) return null;
+  const won = known.filter((key) => (you - growth[key]) * 100 >= 0.05);
+  const lost = known.filter((key) => !won.includes(key));
+  if (known.length === 2) return { kind: !lost.length ? "both" : !won.length ? "neither" : "split", won: won[0], lost: lost[0] };
+  const other = known[0] === "usd_cash" ? "gold_18k_gram" : "usd_cash";
+  return { kind: won.length ? "won" : "lost", won: won[0], lost: lost[0], other };
+}

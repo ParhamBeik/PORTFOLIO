@@ -609,3 +609,100 @@ def test_a_recent_purchase_compares_on_its_daily_closes_not_todays_one_tick(
 
     assert "reason" not in gold, gold
     assert gold["value_tomans"] > 0
+
+
+# ------------------------------------- "Did I beat gold and the dollar?"
+
+@pytest.fixture
+def priced_now(compared, write_prices):
+    """Today's price of the share (Rial) and of gold (Toman), as the app reads them."""
+    from portfolio.services.valuation import get_latest_prices
+
+    write_prices({"kama_stock": Decimal("2500"), "gold_18k_gram": Decimal("5000")})
+    today = get_latest_prices()
+    return float(today["kama_stock"]), float(today["gold_18k_gram"])
+
+
+def _purchases(account):
+    response = _get(account, view="purchases")
+    assert response.status_code == 200, response.data
+    return response.data, {line["key"]: line for line in response.data["lines"]}
+
+
+def test_purchases_replay_the_whole_portfolio_into_gold(compared, priced_now):
+    share, gold = priced_now
+    data, lines = _purchases(compared)
+
+    # 1,000 shares at 1,000 Rial, then 1,000 at 1,500: 250,000 Toman.
+    assert data["put_in"] == 250_000
+    worth = round(2000 * share / 10)
+    assert lines["portfolio"]["value"] == data["counted_value"] == data["held_value"] == worth
+    assert lines["portfolio"]["growth"] == pytest.approx(worth / 250_000 - 1, abs=1e-5)
+    # 100,000 bought gold at 1,000 a gram and 150,000 at 2,500: 160 grams.
+    assert lines["gold_18k_gram"]["value"] == pytest.approx(160 * gold, rel=1e-3)
+    assert data["series"][-1]["portfolio"] == worth
+    assert data["series"][0]["put_in"] == 100_000
+    # No dollar history in this fixture: a reason, never a line.
+    assert "usd_cash" not in lines
+    assert "usd_cash" in {row["key"] for row in data["unavailable"]}
+
+
+def test_units_without_a_price_paid_are_left_out_not_counted_as_profit(
+    compared, priced_now, asset_catalog
+):
+    from portfolio.services.ledger import create_ledger_entry
+
+    share, gold = priced_now
+    opened = timezone.now() - datetime.timedelta(days=70)
+    for key, quantity in (("kama_stock", "2000"), ("gold_18k_gram", "10")):
+        create_ledger_entry(
+            account=compared, kind=LedgerEntry.Kind.OPENING_POSITION,
+            asset=asset_catalog[key], quantity=Decimal(quantity), occurred_at=opened,
+        )
+    data, lines = _purchases(compared)
+
+    # 4,000 shares and 10 grams are held; only the 2,000 bought shares count.
+    assert lines["portfolio"]["value"] == round(2000 * share / 10)
+    assert data["held_value"] == round(4000 * share / 10 + 10 * gold)
+    assert {row["key"]: row["reason"] for row in data["left_out"]} == {
+        "kama_stock": "part_without_cost", "gold_18k_gram": "no_purchase",
+    }
+
+
+def test_a_sale_leaves_both_sides_and_new_shares_cost_nothing(
+    compared, priced_now, asset_catalog
+):
+    from portfolio.services.ledger import create_ledger_entry
+
+    _data, before = _purchases(compared)
+    for kind, price in (("sell", Decimal("9000")), ("rights_issue", None)):
+        create_ledger_entry(
+            account=compared, kind=kind, asset=asset_catalog["kama_stock"],
+            quantity=Decimal("1000"), unit_price_tomans=price,
+            occurred_at=timezone.now() - datetime.timedelta(days=5),
+        )
+    data, after = _purchases(compared)
+
+    assert data["put_in"] == 125_000  # half the shares, so half the money
+    # The new shares double what was left; gold keeps only its half.
+    assert after["portfolio"]["value"] == before["portfolio"]["value"]
+    assert after["gold_18k_gram"]["value"] == pytest.approx(
+        before["gold_18k_gram"]["value"] / 2, abs=1
+    )
+
+
+def test_a_yardstick_that_starts_after_a_purchase_is_not_drawn(late_target, priced_now):
+    """Its shorter life would be compared as if it were the whole of it."""
+    data, lines = _purchases(late_target[0])
+
+    assert "gold_18k_gram" in lines
+    assert "emami_coin" not in lines
+    reasons = {row["key"]: row["reason"] for row in data["unavailable"]}
+    assert reasons["emami_coin"] == "it has no price on a day you bought something"
+
+
+def test_nothing_bought_is_an_answer_not_an_error(compared):
+    empty = Account.objects.create(user=compared.user, name="Empty")
+    data, lines = _purchases(empty)
+
+    assert (data["since"], lines, data["series"]) == (None, {}, [])

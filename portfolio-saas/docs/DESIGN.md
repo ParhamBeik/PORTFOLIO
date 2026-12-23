@@ -348,15 +348,25 @@ Each page keeps the worth bar, the same cards, and one main picture with its tab
 | Page | Main picture | Follows |
 |---|---|---|
 | Breakdown | the map, one block per portfolio | 6.2, then 6.4 per portfolio |
-| Compare | the line chart: your holding and what the same money would be elsewhere | 6.1 |
+| Compare | "Did I beat gold and the dollar?", then one holding against the same money elsewhere | 6.1 |
 | Activity | none; the table is the page | 6.5, with the entry form in the drawer |
 | Research, company | one price line, then filings as a list | 6.1 and 6.3 |
 | Watchlist | trend lines in the table | 6.5 |
 | Data health, Ops | status table, no map | section 9, `--c-s*` colours |
 | Onboarding, sign-in | one centred card, no worth bar | section 4 |
 
-Compare asks a different question from 6.1: it replays one holding's real purchases
-(`GET /api/comparison/`). Do not feed 6.1 from it.
+Compare opens with "Did I beat gold and the dollar?" (از طلا و دلار جلو زدم؟): the answer in
+one sentence, then the chart and table of 6.1. It has two questions, and never mixes them:
+
+- **What I bought** (خریدهای من), the default: every recorded purchase still held, against the
+  same Toman on the same days (`GET /api/comparison/?view=purchases`). The chart is in Toman,
+  with a thin line for the money put in, so a new purchase is not read as a gain. The card says
+  what share of your holdings it counts and names each holding left out, with the reason.
+- **What I hold now** (دارایی‌های امروز من): the 6.1 card itself. It opens here only when no
+  purchase has a day and a price, and says that it is not what the purchases did.
+
+"Same money elsewhere" below it replays one holding (`GET /api/comparison/`). Do not feed the
+Home card from either.
 
 ## 13. What was rejected
 

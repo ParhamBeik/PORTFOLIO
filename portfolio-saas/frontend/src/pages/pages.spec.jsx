@@ -30,6 +30,7 @@ vi.mock("../api.js", () => ({
   updateHolding: vi.fn(),
   removeHolding: vi.fn(),
   comparison: vi.fn(),
+  purchaseComparison: vi.fn(() => new Promise(() => {})),
   corporateActionSuggestions: vi.fn(() => Promise.resolve({ results: [] })),
   acceptCorporateAction: vi.fn(),
   dismissCorporateAction: vi.fn(),
@@ -421,6 +422,46 @@ describe("Page Rendering Tests", () => {
     expect(screen.getByTestId("comparison-table")).not.toHaveTextContent("31,631,961,015 T");
     expect(screen.getByTestId("comparison-table")).toHaveTextContent("Euro");
     expect(api.comparison.mock.calls.length).toBe(before);
+  });
+
+  it("answers from recorded purchases, and says so when it has only today's holdings", async () => {
+    api.comparison.mockImplementation(() => new Promise(() => {}));
+    const bought = {
+      since: "2026-01-05", put_in: 1000, counted_value: 1500, held_value: 3000, index_date: null,
+      series: [
+        { x: "2026-01-05", portfolio: 1000, gold_18k_gram: 1000, usd_cash: 1000, put_in: 1000 },
+        { x: "2026-12-23", portfolio: 1500, gold_18k_gram: 1800, usd_cash: 1200, put_in: 1000 },
+      ],
+      lines: [
+        { key: "portfolio", value: 1500, growth: 0.5 },
+        { key: "gold_18k_gram", value: 1800, growth: 0.8 },
+        { key: "usd_cash", value: 1200, growth: 0.2 },
+      ],
+      unavailable: [],
+      left_out: [{ key: "kama_stock", label: "Kama", reason: "no_purchase" }],
+    };
+    api.purchaseComparison.mockResolvedValueOnce(bought);
+    const page = <MemoryRouter><Comparison /></MemoryRouter>;
+    const { unmount } = render(page);
+    expect(await screen.findByTestId("beat-answer")).toHaveTextContent("Your purchases beat the dollar, but not gold.");
+    expect(screen.getByTestId("beat-share")).toHaveTextContent("50%");
+    expect(screen.getByTestId("beat-left-out")).toHaveTextContent("Kama");
+    unmount();
+
+    // Nothing bought on record: the other question, never worded as purchases.
+    api.purchaseComparison.mockResolvedValueOnce({ ...bought, since: null, put_in: 0, series: [], lines: [] });
+    api.benchmarks.mockResolvedValue({
+      window: 365, unavailable: [],
+      labels: { portfolio: "You", gold_18k_gram: "18k gold", usd_cash: "US dollar" },
+      series: [
+        { x: "2025-01-01T00:00:00Z", portfolio: 100, gold_18k_gram: 100, usd_cash: 100 },
+        { x: new Date().toISOString(), portfolio: 150, gold_18k_gram: 120, usd_cash: 110 },
+      ],
+    });
+    render(page);
+    const answer = await screen.findByTestId("beat-answer");
+    expect(answer).toHaveTextContent("What you hold now beat both gold and the dollar.");
+    expect(answer).toHaveTextContent("It is not what your purchases really did.");
   });
 
   it("keeps the table when one target is rate-limited, and retries just that row", async () => {

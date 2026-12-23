@@ -488,7 +488,8 @@ export function AreaTrend({ data, height = 260, label = "Portfolio value over ti
  *
  * `endLabels` writes each name at the end of its own line and drops the legend,
  * for charts whose colours cannot be told apart by every reader. `zeroLine`
- * draws the no-change line. `formatX` is for an x that is not a date.
+ * draws the no-change line. `formatX` is for an x that is not a date. `axisWidth`
+ * is the room for the axis text beside `endLabels`; money needs more than percent.
  */
 export function MultiLineTrend({
   series,
@@ -501,6 +502,7 @@ export function MultiLineTrend({
   formatX,
   endLabels = false,
   zeroLine = false,
+  axisWidth = 52,
   testId,
 }) {
   const t = useChartTokens();
@@ -521,7 +523,7 @@ export function MultiLineTrend({
       // With names at the line ends the plot area is fixed, because the names are
       // placed from it (`EndLabels`).
       grid: endLabels
-        ? { top: PLOT.top, bottom: plotBottom, left: 52, right: END_LABEL_WIDTH, containLabel: false }
+        ? { top: PLOT.top, bottom: plotBottom, left: axisWidth, right: END_LABEL_WIDTH, containLabel: false }
         : { ...c.grid, bottom: 28 },
       tooltip: {
         trigger: "axis",
@@ -562,7 +564,7 @@ export function MultiLineTrend({
       })),
       animation: false,
     };
-  }, [series, data, t, longTicks, formatValue, formatAxis, formatX, endLabels, zeroLine, plotBottom, min, max, interval]);
+  }, [series, data, t, longTicks, formatValue, formatAxis, formatX, endLabels, zeroLine, axisWidth, plotBottom, min, max, interval]);
 
   const chart = <EChart option={option} height={height} label={label} testId={testId} />;
   if (!endLabels) return chart;

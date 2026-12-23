@@ -30,7 +30,9 @@ from marketdata.currency import (
     TSE_RIAL_PER_TOMAN, holding_value_to_toman, is_tse_priced,
 )
 
-from ..models import Asset, LedgerEntry, owner_display_names
+from ..models import (
+    USD_QUOTED_KEYS, Asset, Holding, LedgerEntry, owner_display_names,
+)
 from .ledger import active_entries
 
 #: What the same money is measured against when the page asks for nothing
@@ -39,6 +41,13 @@ DEFAULT_TARGETS = ("usd_cash", "gold_18k_gram", "emami_coin")
 #: Each target is its own panel load, so one request cannot fan out over the
 #: whole catalog.
 MAX_TARGETS = 6
+
+#: The lines of "Did I beat gold and the dollar?", beside your own. The index is
+#: not an asset: it comes from MarketIndexData, like the benchmark chart's.
+YARDSTICKS = ("gold_18k_gram", "emami_coin", "usd_cash", "euro_cash")
+INDEX_KEY = "tse_index"
+#: Days a chart is sent with. Ten years of days is ten times what it can draw.
+MAX_CHART_POINTS = 1000
 
 #: The comparison has to reach back to the first purchase, which for a real
 #: broker history is years. Bounded so one request cannot ask the panel for an
@@ -173,6 +182,55 @@ def _day(at) -> pd.Timestamp:
     return pd.Timestamp(at).tz_convert("UTC").normalize()
 
 
+def _filled(panel: pd.DataFrame) -> pd.DataFrame:
+    """The panel on every calendar day to today, closures bridged (see `_panel`)."""
+    from marketdata.integrity import MAX_OUTAGE_CALENDAR_DAYS
+
+    index = pd.date_range(
+        start=panel.index.min(), end=timezone.now(), freq="D", tz="UTC"
+    )
+    return (
+        panel.reindex(panel.index.union(index))
+        .ffill(limit=MAX_OUTAGE_CALENDAR_DAYS)
+        .reindex(index)
+    )
+
+
+def _ended(panel: pd.DataFrame, filled: pd.DataFrame) -> tuple[dict, list[str]]:
+    """`(last real day per key, keys whose series has stopped)`.
+
+    Trailing staleness is the real invariant, and it is counted in SESSIONS on
+    the asset's own market calendar -- not in the calendar days the drawing
+    fill uses. Reusing that constant would have let a target that stopped
+    printing three weeks ago report its last close as today's outcome.
+    """
+    from marketdata.calendars import market_for_asset, sessions_between
+    from marketdata.integrity import MAX_FORWARD_FILL_SESSIONS
+
+    from .returns import to_jalali_str
+
+    markets = {
+        asset.key: market_for_asset(asset)
+        for asset in Asset.objects.filter(key__in=list(panel.columns), is_active=True)
+    }
+    markets[INDEX_KEY] = "tse"
+    today = to_jalali_str(timezone.now())
+    last_real, stale = {}, []
+    for key in panel.columns:
+        real = panel[key].dropna()
+        if real.empty:
+            stale.append(key)
+            continue
+        last_real[key] = real.index[-1]
+        gap = sessions_between(
+            to_jalali_str(real.index[-1]), today,
+            market=markets.get(key, "gold_currency"),
+        )
+        if gap > MAX_FORWARD_FILL_SESSIONS or pd.isna(filled[key].iloc[-1]):
+            stale.append(key)
+    return last_real, stale
+
+
 def _panel(keys, days, held) -> pd.DataFrame:
     """Toman close per key per day, gap-gated, forward-filled onto a daily index.
 
@@ -195,10 +253,7 @@ def _panel(keys, days, held) -> pd.DataFrame:
     closure (Nowruz shuts the exchange for about two weeks). Using the session
     number here would have refused every March.
     """
-    from marketdata.calendars import market_for_asset, sessions_between
-    from marketdata.integrity import MAX_FORWARD_FILL_SESSIONS, MAX_OUTAGE_CALENDAR_DAYS
-
-    from .returns import to_jalali_str, toman_price_panel
+    from .returns import toman_price_panel
 
     keys = list(keys)
     # The gate's verdicts arrive as CAVEATS here, not exclusions. It screens
@@ -220,37 +275,8 @@ def _panel(keys, days, held) -> pd.DataFrame:
     # The FULL loaded span, not the visible window: the curves are built over
     # this and sliced later, so a purchase older than the window still buys at
     # its own day's price.
-    index = pd.date_range(
-        start=panel.index.min(), end=timezone.now(), freq="D", tz="UTC"
-    )
-    filled = (
-        panel.reindex(panel.index.union(index))
-        .ffill(limit=MAX_OUTAGE_CALENDAR_DAYS)
-        .reindex(index)
-    )
-    # Trailing staleness is the real invariant, and it is counted in SESSIONS on
-    # the asset's own market calendar -- not in the calendar days the drawing
-    # fill above uses. Reusing that constant would have let a target that
-    # stopped printing three weeks ago report its last close as today's outcome.
-    assets = {
-        asset.key: asset
-        for asset in Asset.objects.filter(key__in=keys, is_active=True)
-    }
-    today = to_jalali_str(timezone.now())
-    stale, last_real = [], {}
-    for key in keys:
-        real = panel[key].dropna()
-        if real.empty:
-            stale.append(key)
-            continue
-        last_real[key] = real.index[-1]
-        asset = assets.get(key)
-        gap = sessions_between(
-            to_jalali_str(real.index[-1]), today,
-            market=market_for_asset(asset) if asset else "gold_currency",
-        )
-        if gap > MAX_FORWARD_FILL_SESSIONS or pd.isna(filled[key].iloc[-1]):
-            stale.append(key)
+    filled = _filled(panel)
+    last_real, stale = _ended(panel, filled)
     _refuse(
         [key for key in stale if key not in last_real],
         "missing_price_history", "No usable price history",
@@ -678,4 +704,259 @@ def comparable_assets(user, account=None) -> dict:
         "targets": rows,
         "default_targets": [key for key in DEFAULT_TARGETS if key in offered],
         "omitted_holdings": omitted,
+    }
+
+
+def _open_lots(entries) -> list[dict]:
+    """The purchases still held, oldest first: `{"at", "units", "spent"}`.
+
+    `spent` is Toman, or None for units nobody recorded a price for: an opening
+    says what is held, not what it cost. A sale takes the same share of every
+    lot, priced or not, so the money it returned leaves both sides of the
+    comparison. A rights issue spreads new shares over the lots for no money,
+    which is also what the adjusted closes they are multiplied by assume.
+    """
+    lots: list[dict] = []
+    for entry in entries:
+        quantity = Decimal(entry.quantity or 0)
+        if quantity <= 0:
+            continue
+        held = sum((lot["units"] for lot in lots), Decimal("0"))
+        if entry.kind == LedgerEntry.Kind.SELL:
+            left = max(Decimal("0"), 1 - quantity / held) if held else Decimal("0")
+            for lot in lots:
+                lot["units"] *= left
+                lot["spent"] = None if lot["spent"] is None else lot["spent"] * left
+        elif entry.kind == LedgerEntry.Kind.RIGHTS_ISSUE and held:
+            for lot in lots:
+                lot["units"] *= 1 + quantity / held
+        else:
+            priced = entry.kind == LedgerEntry.Kind.BUY and entry.price_tomans
+            lots.append({
+                "at": entry.timestamp,
+                "units": quantity,
+                "spent": holding_value_to_toman(
+                    entry.asset, quantity * entry.price_tomans
+                ) if priced else None,
+            })
+        lots = [lot for lot in lots if lot["units"] > 0]
+    return lots
+
+
+def _index_closes(since) -> pd.Series | None:
+    """The exchange index's daily closes, indexed like the price panel."""
+    from django.conf import settings
+
+    from .diagnostics import _index_daily_closes
+    from .returns import to_jalali_str
+
+    if not settings.HISTORICAL_BENCHMARK_ENABLED:
+        return None
+    closes = _index_daily_closes(to_jalali_str(since), None)
+    if closes is None:
+        return None
+    closes = closes[closes > 0]
+    closes.index = pd.to_datetime(closes.index, utc=True).normalize()
+    return closes
+
+
+def purchases(user, account=None) -> dict:
+    """Every recorded purchase still held, against the same money elsewhere.
+
+    One answer for the whole portfolio, where `compare` answers for one holding.
+    Only units with a real day and a real price are in it. The rest is named in
+    `left_out` with a reason, and `counted_value` beside `held_value` says how
+    much of the portfolio the answer is about.
+    """
+    from .returns import toman_price_panel
+    from .valuation import asset_value, get_latest_prices
+
+    accounts = _accounts(user, account)
+    prices = get_latest_prices()
+    entries: dict[tuple, list] = {}
+    for entry in active_entries(accounts, kinds=_POSITION_KINDS):
+        entries.setdefault((entry.account_id, entry.asset_id), []).append(entry)
+    owned = owner_display_names(accounts)
+
+    left_out: dict[tuple, dict] = {}
+    held_value = Decimal("0")
+    lots: dict[str, list] = {}
+    assets: dict[str, Asset] = {}
+    uncosted: dict[str, Asset] = {}
+
+    def leave_out(asset, reason):
+        left_out[(asset.key, reason)] = {
+            "key": asset.key,
+            "label": owned.get(asset.id) or _label(asset),
+            "reason": reason,
+        }
+
+    for holding in Holding.objects.filter(
+        account__in=accounts, is_hidden=False
+    ).select_related("asset").order_by("asset__name", "pk"):
+        asset = holding.asset
+        price = prices.get(asset.key)
+        if not holding.quantity:
+            continue
+        if asset.is_house:
+            held_value += asset_value(holding, price)
+            leave_out(asset, "property")
+            continue
+        if not price or price <= 0:
+            leave_out(asset, "missing_price")
+            continue
+        held_value += asset_value(holding, price)
+        if asset.is_manual:
+            # Its history is another asset's (see `_resolve_asset`), or typed.
+            leave_out(asset, "no_own_history")
+            continue
+        if asset.key in USD_QUOTED_KEYS:
+            # The ledger holds what was paid in dollars, not in Toman.
+            leave_out(asset, "paid_in_dollars")
+            continue
+        open_lots = _open_lots(entries.get((holding.account_id, holding.asset_id), []))
+        priced = [lot for lot in open_lots if lot["spent"] is not None]
+        if len(priced) < len(open_lots) or not priced:
+            uncosted[asset.key] = asset
+        if priced:
+            assets[asset.key] = asset
+            lots.setdefault(asset.key, []).extend(priced)
+    # After every portfolio is read: one may have bought what another declared.
+    for key, asset in uncosted.items():
+        leave_out(asset, "part_without_cost" if key in lots else "no_purchase")
+
+    answer = {
+        "since": None, "put_in": 0, "counted_value": 0,
+        "series": [], "lines": [], "unavailable": [],
+    }
+    if lots:
+        flows = [lot for held in lots.values() for lot in held]
+        load, _start = _window(flows, None)
+        keys = [*dict.fromkeys([*lots, *YARDSTICKS])]
+        panel, _excluded, _warnings = toman_price_panel(
+            history_days=load, universe=keys, held_keys=frozenset(keys)
+        )
+        panel = panel[[key for key in keys if key in panel.columns]].sort_index()
+        index_closes = _index_closes(min(lot["at"] for lot in flows) - dt.timedelta(days=30))
+        if index_closes is not None and len(index_closes):
+            panel = panel.join(index_closes.rename(INDEX_KEY), how="outer")
+        usable = set()
+        if len(panel):
+            filled = _filled(panel)
+            last_real, stale = _ended(panel, filled)
+            usable = set(last_real) - set(stale)
+        for key in [key for key in lots if key not in usable]:
+            leave_out(assets[key], "no_recent_history")
+            del lots[key]
+    if lots:
+        answer = _purchase_lines(lots, assets, panel, filled, usable, prices)
+    return {
+        **answer,
+        "basis": "nominal_toman",
+        "held_value": round(held_value),
+        "left_out": list(left_out.values()),
+    }
+
+
+def _priced_on(closes, days, market) -> bool:
+    """Whether every one of `days` has a close at most 5 sessions old."""
+    from marketdata.calendars import session_calendar, sessions_between
+    from marketdata.integrity import MAX_FORWARD_FILL_SESSIONS
+
+    from .returns import to_jalali_str
+
+    if closes[0] > min(days):
+        return False
+    calendar = session_calendar(
+        market, start=to_jalali_str(closes[0]), end=to_jalali_str(max(days))
+    )
+    return all(
+        sessions_between(
+            to_jalali_str(closes[closes <= day][-1]), to_jalali_str(day), calendar=calendar
+        ) <= MAX_FORWARD_FILL_SESSIONS
+        for day in days
+    )
+
+
+def _purchase_lines(lots, assets, panel, filled, usable, prices) -> dict:
+    """The chart and its table: your lots, and each yardstick bought instead."""
+    index = filled.index
+    today = index[-1]
+
+    def running(amounts) -> pd.Series:
+        """A running total from `[(day, amount)]`."""
+        total = pd.Series(0.0, index=index)
+        for day, amount in amounts:
+            total[index >= day] += amount
+        return total
+
+    def bought_on(lot):
+        return min(_day(lot["at"]), today)
+
+    flows = [lot for held in lots.values() for lot in held]
+    first = min(bought_on(lot) for lot in flows)
+    put_in = running([(bought_on(lot), float(lot["spent"])) for lot in flows])
+
+    you = pd.Series(0.0, index=index)
+    worth = 0.0
+    for key, held in lots.items():
+        units = running([(bought_on(lot), float(lot["units"])) for lot in held])
+        # A day one of them has no price for is a gap in the line, not a dip.
+        you += (units * filled[key]).where(units > 0, 0.0)
+        worth += float(units.iloc[-1]) * _live_tomans(assets[key], prices)
+    you.loc[today] = worth
+    columns = {"portfolio": you}
+    unavailable = []
+    names = {a.key: a for a in Asset.objects.filter(key__in=YARDSTICKS, is_active=True)}
+    for key in (*YARDSTICKS, INDEX_KEY):
+        label = _label(names[key]) if key in names else key
+        if key not in usable:
+            unavailable.append({
+                "key": key, "label": label, "reason": "there is no recent price",
+            })
+            continue
+        closes = filled[key]
+        paid = [(bought_on(lot), float(lot["spent"])) for lot in flows]
+        if not _priced_on(
+            panel[key].dropna().index, {day for day, _spent in paid},
+            "tse" if key == INDEX_KEY else "gold_currency",
+        ):
+            # Starting it later would compare a shorter time as if it were all of it.
+            unavailable.append({
+                "key": key, "label": label,
+                "reason": "it has no price on a day you bought something",
+            })
+            continue
+        units = running([(day, spent / float(closes.loc[day])) for day, spent in paid])
+        line = units * closes
+        live = _live_tomans(names[key], prices) if key in names else None
+        if live:
+            line.loc[today] = float(units.iloc[-1]) * live
+        columns[key] = line
+
+    total = float(put_in.iloc[-1])
+    shown = pd.DataFrame({**columns, "put_in": put_in}).loc[first:]
+    step = -(-len(shown) // MAX_CHART_POINTS)
+    drawn = shown.iloc[::-step].iloc[::-1]
+    return {
+        "since": first.date().isoformat(),
+        "put_in": round(total),
+        "counted_value": round(worth),
+        "series": [
+            {"x": stamp.date().isoformat(), **{
+                key: None if pd.isna(value) else round(value) for key, value in row.items()
+            }}
+            for stamp, row in zip(drawn.index, drawn.to_dict("records"))
+        ],
+        "lines": [
+            {"key": key, "value": round(float(line.iloc[-1])),
+             "growth": round(float(line.iloc[-1]) / total - 1, 6)}
+            for key, line in columns.items()
+        ],
+        # The index has no live quote here: its last close is the newest it has.
+        "index_date": (
+            panel[INDEX_KEY].last_valid_index().date().isoformat()
+            if INDEX_KEY in columns else None
+        ),
+        "unavailable": unavailable,
     }

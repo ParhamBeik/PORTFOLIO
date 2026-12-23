@@ -772,6 +772,10 @@ export const comparison = (account = null, { subject, targets, days } = {}) => {
   return api(`/api/comparison/${qs ? `?${qs}` : ""}`);
 };
 
+/** Every recorded purchase still held, against the same money in gold, the dollar… */
+export const purchaseComparison = (account = null) =>
+  api(`/api/comparison/?view=purchases${account ? `&account=${account}` : ""}`);
+
 export const benchmarks = (account = null, { basis, window } = {}) => {
   const params = new URLSearchParams();
   if (account) params.set("account", account);

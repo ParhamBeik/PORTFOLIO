@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { growthSince } from "./pages/home/growth.js";
+import { growthSince, verdict } from "./pages/home/growth.js";
 
 const today = new Date("2026-12-23T09:00:00Z");
 const row = (x, you, gold) => ({ x: `${x}T00:00:00+00:00`, you, gold });
@@ -33,4 +33,14 @@ test("a line without a price at either end stays empty, never zero", () => {
   const { lines } = growthSince([{ x: "last_close", you: 100, gold: null }, { x: "now", you: 101, gold: 100 }], 0);
   assert.equal(lines.at(-1).gold, null);
   assert.deepEqual(growthSince([], 30).lines, []);
+});
+
+test("the answer needs both gold and the dollar to say yes, and level is not a win", () => {
+  const ask = (you, gold, usd) => verdict({ portfolio: you, gold_18k_gram: gold, usd_cash: usd });
+  assert.equal(ask(0.5, 0.2, 0.1).kind, "both");
+  assert.equal(ask(0.1, 0.2, 0.1).kind, "neither"); // level with the dollar
+  assert.deepEqual(ask(0.15, 0.2, 0.1), { kind: "split", won: "usd_cash", lost: "gold_18k_gram" });
+  assert.deepEqual(ask(0.5, null, 0.1), { kind: "won", won: "usd_cash", lost: undefined, other: "gold_18k_gram" });
+  assert.equal(ask(0.5, null, null), null);
+  assert.equal(ask(null, 0.2, 0.1), null);
 });
