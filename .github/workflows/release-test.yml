@@ -12,6 +12,8 @@ on:
       - "portfolio-saas/scripts/release_probe.py"
       - "portfolio-saas/scripts/test_release_gap.sh"
       - "portfolio-saas/scripts/test_nginx_reload.sh"
+      - "portfolio-saas/scripts/test_fork_safety.sh"
+      - "portfolio-saas/scripts/fork_probe.py"
       - "portfolio-saas/docker-compose.prod.yml"
       - "portfolio-saas/frontend/nginx.conf"
       - "portfolio-saas/frontend/Dockerfile.prod"
@@ -44,3 +46,5 @@ jobs:
         run: bash portfolio-saas/scripts/test_nginx_reload.sh
       - name: Release while visitors keep asking
         run: bash portfolio-saas/scripts/test_release_gap.sh
+      - name: Check that forked workers share no thread or connection
+        run: bash portfolio-saas/scripts/test_fork_safety.sh

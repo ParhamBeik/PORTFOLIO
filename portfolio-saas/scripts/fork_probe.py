@@ -3,8 +3,8 @@
 A database or Redis connection, or a running thread, that exists at the moment of
 the fork ends up in two processes, which mixes up answers or hangs. This starts a
 second copy of the API and of a Celery worker inside the running backend
-container, with production's own settings and flags, looks at the parent right
-before each fork, and then has the workers do real work at the same time.
+container, with production's own settings and flags, looks at the parent at each
+fork, and then has the workers do real work at the same time.
 
 Run by test_fork_safety.sh, on a throwaway machine only: it writes made-up prices
 and empties the cache.
@@ -58,6 +58,17 @@ def note(event, **more):
         out.write(line + "\n")
 
 
+def watch_forks(event):
+    """Note what the parent holds at each fork.
+
+    Read in the parent right after the fork, by a hook that runs before all others.
+    Libraries stop their own threads just before a fork (gunicorn its control
+    thread, OpenBLAS its idle ones) and start them again after it, so looking any
+    earlier or later would count threads that no fork ever met.
+    """
+    os.register_at_fork(after_in_parent=lambda: note(event))
+
+
 # --- the two servers under test -------------------------------------------------
 
 def serve_api():
@@ -70,12 +81,9 @@ def serve_api():
         args[args.index(flag) + 1] = str(value)
     sys.argv = ["gunicorn", *args]
     print("gunicorn", *args, flush=True)
+    watch_forks("api fork")
 
     class Probe(WSGIApplication):
-        def load_config(self):
-            super().load_config()
-            self.cfg.set("pre_fork", lambda server, worker: note("api fork"))
-
         def load(self):
             app = super().load()
 
@@ -91,22 +99,44 @@ def serve_api():
 
 
 def serve_celery():
-    from celery.signals import worker_before_create_process, worker_process_init
+    watch_forks("celery fork")
+    from celery.signals import worker_process_init
 
     from config.celery import app
+
+    inherited = set()
+
+    def inode(connection):
+        return os.readlink(f"/proc/self/fd/{connection.fileno()}")[8:-1]
+
+    def redis_inode(client):
+        connection = client.connection_pool.get_connection()
+        try:
+            return inode(connection._sock)
+        finally:
+            client.connection_pool.release(connection)
+
+    @worker_process_init.connect(weak=False)
+    def started(**_):
+        inherited.update(sockets())
+        note("celery child")
 
     @app.task(name="fork_probe.ask")
     def ask(number):
         """Use the database, the cache and the broker, each with this task's own number."""
         from django.core.cache import cache
         from django.db import connection
+        from django_redis import get_redis_connection
 
         with connection.cursor() as cursor:
             cursor.execute("SELECT %s::int", [number])
             stored = cursor.fetchone()[0]
+        with app.producer_pool.acquire(block=True) as producer:
+            used = {inode(connection.connection), redis_inode(get_redis_connection()), redis_inode(app.backend.client),
+                    redis_inode(producer.connection.default_channel.client)}
         cache.set(f"fork_probe:{number}", number, 60)
         passed_on.apply_async([number], queue=QUEUE)
-        return [stored, cache.get(f"fork_probe:{number}")]
+        return [stored, cache.get(f"fork_probe:{number}"), len(used & inherited)]
 
     @app.task(name="fork_probe.passed_on")
     def passed_on(number):
@@ -114,9 +144,7 @@ def serve_celery():
 
         cache.set(f"fork_probe:passed_on:{number}", number, 300)
 
-    worker_before_create_process.connect(lambda **_: note("celery fork"), weak=False)
-    worker_process_init.connect(lambda **_: note("celery child"), weak=False)
-    app.worker_main(["worker", "-l", "warning", "--concurrency=4", "-Q", QUEUE, "-n", "fork_probe@%h",
+    app.worker_main(["worker", "-l", "error", "--concurrency=4", "-Q", QUEUE, "-n", "fork_probe@%h",
                      "--max-tasks-per-child=10"])
 
 
@@ -127,7 +155,8 @@ def questions():
     from portfolio.services.optimization import SCENARIOS
 
     names = [s for s in SCENARIOS if s != "efficient_risk"]  # that one needs a target
-    return [{"scenario": names[i % len(names)], "constraints": {"max_weight_per_asset": 0.40 + i / 1000}}
+    return [{"scenario": names[i % len(names)], "constraints": {
+        "max_weight_per_asset": 0.40 + i / 1000, "max_weight_per_class": {}, "max_weight_per_correlation_cluster": 1.0}}
             for i in range(60)]
 
 
@@ -255,12 +284,12 @@ def check_api(problems):
         problems.append("the three workers never solved at the same moment, so this proves nothing")
 
     forks = seen("api fork")
-    describe("API parent before a fork", forks)
+    describe("API parent at a fork", forks)
     if len(forks) < 4:
         problems.append("no API worker was replaced, so this proves nothing")
     for fork in forks:
         if fork["threads"] != 1 or list(fork["sockets"].values()) != ["listening"]:
-            problems.append("the API parent held a thread or a connection before a fork")
+            problems.append("the API parent held a thread or a connection at a fork")
             break
 
 
@@ -272,11 +301,11 @@ def check_celery(problems):
     from config.celery import app
 
     server = start("serve-celery")
-    right = 0
+    right = passed = 0
     try:
         jobs = [app.send_task("fork_probe.ask", args=[n], queue=QUEUE) for n in range(TASKS)]
         for number, job in enumerate(jobs):
-            right += job.get(timeout=90) == [number, number]
+            right += job.get(timeout=90) == [number, number, 0]
         for _ in range(60):
             passed = sum(cache.get(f"fork_probe:passed_on:{n}") == n for n in range(TASKS))
             if passed == TASKS:
@@ -284,20 +313,18 @@ def check_celery(problems):
             time.sleep(.5)
     finally:
         stop(server)
-    print(f"Celery: {right} of {TASKS} tasks got their own answer back, {passed} of {TASKS} passed one on")
+    print(f"Celery: {right} of {TASKS} tasks got their own answer back over connections of their own, {passed} of {TASKS} passed one on")
     if right != TASKS or passed != TASKS:
-        problems.append("a Celery task got no answer, or another one's")
+        problems.append("a Celery task got a wrong answer, or used a connection it shares with its parent")
     forks, children = seen("celery fork"), seen("celery child")
-    describe("Celery parent before a fork", forks)
+    describe("Celery parent at a fork", forks)
     describe("Celery child, just started", children)
     if len(forks) <= 4:
         problems.append("no Celery process was replaced, so this proves nothing")
-    if any(r["threads"] != 1 for r in forks):
-        problems.append("the Celery parent ran a thread before a fork")
-    # The parent must talk to the broker, so what counts is that no child still holds that connection.
-    network = {inode for r in forks for inode, to in r["sockets"].items() if to != "local"}
-    if any(network & r["sockets"].keys() for r in children):
-        problems.append("a Celery child still holds a connection of its parent")
+    # The parent must talk to the broker, and a child keeps the inherited copy open
+    # (Celery has always done so); the tasks above check that it never uses one.
+    if any(r["threads"] != 1 or set(r["sockets"].values()) - {"local", "port 6379"} for r in forks):
+        problems.append("the Celery parent ran a thread or held a database connection at a fork")
 
 
 if __name__ == "__main__":
