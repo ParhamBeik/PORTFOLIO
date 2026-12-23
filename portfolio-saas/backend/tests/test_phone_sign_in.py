@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from accounts import phone, sms
 from accounts.models import User
 from accounts.tasks import delete_unconfirmed_users
+from perf.models import DailyUsage
 
 pytestmark = pytest.mark.django_db
 
@@ -304,6 +305,54 @@ def test_phone_sign_up_counts_toward_the_daily_cap(settings):
     sign_up()
     ask("09350000000")
     assert enter(last_code(), "09350000000").json()["reason"] == "signup_daily_cap"
+
+
+# Three ways a live server can stand. Only the disk and a working channel decide.
+NO_MAIL = {
+    "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    "EMAIL_HOST": "localhost",
+    "ENVIRONMENT": "production",
+}
+REAL_SMS = {"SMS_SENDER": "kavenegar", "KAVENEGAR_API_KEY": "k", "KAVENEGAR_TEMPLATE": "login"}
+
+
+def status_flags():
+    return APIClient().get("/api/auth/registration/").json()
+
+
+def test_real_sms_opens_sign_up_while_mail_is_not_set_up():
+    with override_settings(**NO_MAIL, **REAL_SMS), mock.patch.object(sms.KavenegarSender, "send_code") as send:
+        flags = status_flags()
+        assert (flags["registration_open"], flags["phone_sign_up_open"], flags["email_sign_up_open"]) == (True, True, False)
+        assert ask().status_code == 200
+        assert enter(send.call_args.args[1]).status_code == 200
+    assert User.objects.get().phone == STORED
+
+
+def test_a_full_disk_closes_phone_sign_up_too():
+    with override_settings(SIGNUP_MIN_FREE_GB=10**9, **REAL_SMS):
+        flags = status_flags()
+        assert flags["phone_sign_in"] is True and flags["phone_sign_up_open"] is False
+    with override_settings(SIGNUP_MIN_FREE_GB=10**9):
+        ask()
+        assert enter(last_code()).json()["reason"] == "signup_closed"
+    assert not User.objects.exists()
+
+
+def test_the_pretend_sender_never_opens_a_live_site():
+    with override_settings(**NO_MAIL):
+        flags = status_flags()
+        assert not (flags["phone_sign_in"] or flags["phone_sign_up_open"] or flags["registration_open"])
+        assert ask().status_code == 404
+    assert messages() == []
+
+
+def test_a_phone_sign_up_is_counted_once_and_a_sign_in_is_not():
+    sign_up()
+    allow_another_code()
+    ask()
+    assert enter(last_code()).status_code == 200
+    assert DailyUsage.objects.get(event="signup").count == 1
 
 
 # --- never in a log, never to a stranger's screen ---------------------------

@@ -511,7 +511,9 @@ class RegistrationStatusView(APIView):
 
     def get(self, request):
         return Response({
-            "registration_open": signup_open(),
+            # Open when at least one way in works. The email form asks the second.
+            "registration_open": signup_open() or (phone.enabled() and sign_up_open()),
+            "email_sign_up_open": signup_open(),
             "self_service_reset": mail_is_deliverable(),
             "contact_email": settings.CONTACT_EMAIL,
             "demo_open": demo.demo_user() is not None,

@@ -107,7 +107,9 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
   const emailValid = EMAIL_RE.test(email.trim());
   const checks = getPasswordChecks(password, confirmPassword, registering);
   const strength = calculateStrength(password, checks);
-  const registrationOpen = registration.data?.registration_open === true;
+  // `registration_open` is also true when only phone sign-up works.
+  const registrationOpen =
+    (registration.data?.email_sign_up_open ?? registration.data?.registration_open) === true;
   const registrationClosed = registering && !registrationOpen;
   // Both flags fail closed: until the status request resolves (or if it fails)
   // `data` is null, so we neither offer a signup tab nor promise a reset email.

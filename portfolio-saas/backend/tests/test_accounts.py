@@ -79,6 +79,7 @@ def test_registration_status_matches_the_server_gate(is_open):
         "demo_open": False,
         "phone_sign_in": False,
         "phone_sign_up_open": False,
+        "email_sign_up_open": is_open,
     }
 
 

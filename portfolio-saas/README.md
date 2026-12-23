@@ -197,6 +197,9 @@ sent; the code is appended to `pretend-sms.txt` in the temp folder (or
 | One internet address | 20 codes and 60 tries an hour |
 | Whole site | 300 codes a day (`PHONE_CODES_SITE_PER_DAY`), which caps the bill |
 
+Phone sign-up does not wait for the mail account: sign-up counts as open when either
+email or a real SMS sender works, `REGISTRATION_OPEN` is 1 and the disk has room.
+
 A code is sent whether or not the number has an account, and only a right code
 reveals which. The site-wide ceiling has a price: someone who burns through it
 stops phone sign-in for everybody until the next day; email still works.
