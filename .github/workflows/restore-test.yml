@@ -134,11 +134,34 @@ jobs:
           docker exec portfolio-saas-db-1 psql -qU portfolio -c "SELECT timescaledb_pre_restore()"
           pg_dump --format=custom --no-owner --no-acl -d synthetic | docker exec -i portfolio-saas-db-1 pg_restore --exit-on-error --no-owner --no-acl -U portfolio -d portfolio
           docker exec portfolio-saas-db-1 psql -qU portfolio -c "SELECT timescaledb_post_restore()"
+          # As many daily child tables as the real tick table has (about 2,460).
+          # Counting it needs a lock on each one and on each of its indexes.
+          docker exec -i portfolio-saas-db-1 psql -qXU portfolio -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+          CREATE TEMP TABLE one_tick AS SELECT * FROM marketdata_stocktransactiontick WHERE date = '1404-05-01' AND "row" = 1;
+          SELECT format($$INSERT INTO marketdata_stocktransactiontick
+            SELECT (jsonb_populate_record(t, jsonb_build_object('id', 1000000 + %1$s, 'ts', t.ts - %1$s * interval '1 day', 'date', to_char(t.ts - %1$s * interval '1 day', 'YYYY-MM-DD')))).*
+            FROM one_tick t$$, n)
+          FROM generate_series(1, 2460) n \gexec
+          SQL
+          docker exec portfolio-saas-db-1 psql -AtXU portfolio -c "SELECT 'child tables of the tick table: ' || count(*) FROM show_chunks('marketdata_stocktransactiontick')"
           for n in $(seq 16); do echo "CREATE TABLE t${n} (id int);"; done | docker exec -i bama-postgres psql -qU bama
           sudo cp "${RUNNER_TEMP}/pass" /root/.portfolio_backup_passphrase
           sudo cp "${RUNNER_TEMP}/pass" /root/.bama_backup_passphrase
           sudo env BACKUP_ROOT="${RUNNER_TEMP}/nightly" MIN_FREE_KB=1 PORTFOLIO_DIR="$PWD" bash ops/host/vps-backup.sh
           MAX_DISK_PERCENT=99 bash scripts/rehearse_restore.sh "${RUNNER_TEMP}"/nightly/portfolio/daily-*.dump.enc
+          cp -r "${RUNNER_TEMP}/nightly/portfolio" "${RUNNER_TEMP}/whole"
+
+      # What happened on the server on 2026-12-23. If this stops failing, the test
+      # above no longer has enough child tables to prove anything.
+      - name: With the old lock limit the rehearsal must fail, and name the table
+        run: |
+          sed 's/max_locks_per_transaction=[0-9]*/max_locks_per_transaction=64/' scripts/rehearse_restore.sh >"${RUNNER_TEMP}/old_limit.sh"
+          if MAX_DISK_PERCENT=99 bash "${RUNNER_TEMP}/old_limit.sh" "${RUNNER_TEMP}"/whole/daily-*.dump.enc >"${RUNNER_TEMP}/old_limit.log" 2>&1; then
+            echo "::error::64 locks were enough, so this test proves nothing"; exit 1
+          fi
+          tail -n 5 "${RUNNER_TEMP}/old_limit.log"
+          grep -q 'out of shared memory' "${RUNNER_TEMP}/old_limit.log"
+          grep -q 'could not count marketdata_stocktransactiontick' "${RUNNER_TEMP}/old_limit.log"
 
       - name: A file cut short must be refused by both
         run: |
@@ -155,8 +178,8 @@ jobs:
       - name: The runbook's Docker steps work
         run: |
           mkdir "${RUNNER_TEMP}/work" && cd "${RUNNER_TEMP}/work"
-          cp "${RUNNER_TEMP}"/downloaded/* "${RUNNER_TEMP}/pass" "${GITHUB_WORKSPACE}/portfolio-saas/scripts/restore_check.sh" .
-          docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+          cp "${RUNNER_TEMP}"/whole/daily-* "${RUNNER_TEMP}/pass" "${GITHUB_WORKSPACE}/portfolio-saas/scripts/restore_check.sh" .
+          docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16 -c max_locks_per_transaction=1024
           docker exec restore apk add --no-cache bash openssl coreutils
           sleep 10
           docker exec -e PGHOST=/var/run/postgresql -e PGUSER=portfolio -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
