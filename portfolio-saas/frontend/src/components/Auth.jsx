@@ -268,7 +268,10 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
               check={async (phone, code) => enter(await phoneSignIn(phone, code))}
             />
             <LegalLine t={t} />
-            <div className="mt-4 text-center">
+            <p className="mt-4 border-t border-border pt-4 text-center text-xs text-muted" data-testid="auth-phone-email-hint">
+              {t("Already have an account with email? Sign in with email first, then add your number from the account menu.")}
+            </p>
+            <div className="mt-2 text-center">
               <Button variant="link" data-testid="auth-use-email" onClick={() => setMethod("email")}>
                 Use email and password
               </Button>

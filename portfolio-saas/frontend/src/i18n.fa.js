@@ -920,6 +920,7 @@ export default {
   // Phone codes.
   "Sign in or create an account with your mobile number. We send you a one-time code.": "با شمارهٔ موبایل خود وارد شوید یا حساب بسازید. یک کد یک‌بارمصرف برایتان پیامک می‌کنیم.",
   "Mobile number": "شمارهٔ موبایل",
+  "Already have an account with email? Sign in with email first, then add your number from the account menu.": "با ایمیل حساب دارید؟ اول با ایمیل وارد شوید، سپس شماره‌تان را از منوی حساب اضافه کنید.",
   "0912 123 4567": "۰۹۱۲ ۱۲۳ ۴۵۶۷",
   "Send code": "ارسال کد",
   "Enter the 6-digit code we sent to {number}.": "کد ۶ رقمی پیامک‌شده به {number} را وارد کنید.",

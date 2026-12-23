@@ -104,6 +104,7 @@ describe("phone sign-in", () => {
 
   it("keeps email and password one click away", async () => {
     await open();
+    expect(screen.getByTestId("auth-phone-email-hint")).toHaveTextContent("Sign in with email first");
     fireEvent.click(screen.getByTestId("auth-use-email"));
     expect(screen.getByTestId("auth-email-input")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("auth-use-phone"));

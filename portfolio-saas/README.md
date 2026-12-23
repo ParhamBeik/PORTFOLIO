@@ -186,19 +186,29 @@ To turn it on:
    `KAVENEGAR_TEMPLATE=…`.
 4. Deploy, then sign in once with your own phone.
 
-To try it on a laptop: `PHONE_SIGN_IN_ENABLED=1 SMS_SENDER=pretend`. No SMS is
-sent; the code is appended to `pretend-sms.txt` in the temp folder (or
-`SMS_PRETEND_FILE`). The pretend sender refuses to work in production.
+To try it on a laptop with Docker: `PHONE_SIGN_IN_ENABLED=1 docker compose up`.
+Without Docker, also set `SMS_SENDER=pretend`, `ENVIRONMENT=dev` and
+`DJANGO_DEBUG=1`: the environment counts as production unless told otherwise, and
+there the pretend sender refuses to work. No SMS is sent; the code is appended to
+`pretend-sms.txt` in the backend's temp folder (or `SMS_PRETEND_FILE`).
 
 | Rule | Value |
 |---|---|
 | Code | 6 digits, 3 minutes, single use, 5 tries, only its hash is kept |
 | New code for one number | after 60 seconds; at most 5 an hour and 10 a day |
 | One internet address | 20 codes and 60 tries an hour |
-| Whole site | 300 codes a day (`PHONE_CODES_SITE_PER_DAY`), which caps the bill |
+| Whole site | 300 codes a day, which caps the bill |
 
 Phone sign-up does not wait for the mail account: sign-up counts as open when either
 email or a real SMS sender works, `REGISTRATION_OPEN` is 1 and the disk has room.
+
+These limits are defaults in `backend/config/settings.py`. Production passes only the
+four settings above, so changing a limit there means changing that file.
+
+A member who joined by email and types their number on the sign-in page gets a new,
+empty account; the page tells them to sign in with email first. Someone who already
+did it can delete the empty account from its account menu, with a code. That frees
+the number, and they can then add it to their email account.
 
 A code is sent whether or not the number has an account, and only a right code
 reveals which. The site-wide ceiling has a price: someone who burns through it
