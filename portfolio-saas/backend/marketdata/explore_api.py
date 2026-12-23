@@ -94,8 +94,7 @@ def _million_rial(fact):
     return format(fact.numeric_value * _TO_MILLION_RIAL[fact.unit], "f")
 
 
-def _monthly_sales(symbol, start, end):
-    """Latest filing for each month wins; an unverified correction hides prior totals."""
+def _latest_monthly_reports(symbol, start, end):
     announcements = CodalAnnouncement.objects.filter(symbol=symbol).select_related(
         "report"
     ).order_by("-date_publish", "-time_publish", "-pk")
@@ -111,6 +110,13 @@ def _monthly_sales(symbol, start, end):
         latest[period] = report if (report
                                     and report.category == category
                                     and report.period_end == period) else None
+    return latest
+
+
+def _monthly_sales(symbol, start, end, *, latest=None):
+    """Latest filing for each month wins; an unverified correction hides prior totals."""
+    if latest is None:
+        latest = _latest_monthly_reports(symbol, start, end)
     candidates = defaultdict(list)
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
