@@ -2,7 +2,7 @@
 from django.contrib import admin
 from django.urls import include, path
 from accounts.views import CookieTokenRefreshView
-from marketdata.explore_api import StockDossierView, StockEvidenceView, StockSearchView
+from marketdata.explore_api import CandleView, StockDossierView, StockEvidenceView, StockSearchView
 from marketdata.news_api import NewsCatalogView, NewsSeriesView, NewsSnapshotView
 from marketdata.shared_series import SharedMarketSeriesView
 from research.views import ResearchRunDetailView, ResearchRunView, ResearchSettingsView
@@ -39,6 +39,7 @@ urlpatterns = [
     path("api/admin/clean-prices/scan/", AdminCleanPricesScanView.as_view(), name="admin-clean-prices-scan"),
     path("api/admin/clean-prices/execute/", AdminCleanPricesExecuteView.as_view(), name="admin-clean-prices-execute"),
     path("api/admin/", include("marketdata.admin_api")),
+    path("api/explore/candles/<str:symbol>/", CandleView.as_view(), name="explore-candles"),
     path("api/explore/stocks/", StockSearchView.as_view(), name="explore-stock-search"),
     path("api/explore/stocks/<str:symbol>/evidence/<int:extraction_id>/", StockEvidenceView.as_view(), name="explore-stock-evidence"),
     path("api/explore/stocks/<str:symbol>/", StockDossierView.as_view(), name="explore-stock-dossier"),

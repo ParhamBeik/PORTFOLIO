@@ -268,6 +268,7 @@ services.
 | POST | `/api/token/refresh/` | refresh | new access token |
 | POST | `/api/auth/demo/` | – | read-only token for the example portfolio (404 while it is off) |
 | GET | `/api/auth/me/` | JWT | current user |
+| GET | `/api/explore/candles/<symbol>/` | JWT | open/high/low/close for a share, fund, currency, gold or crypto symbol. `step`: `day`, `week` (Saturday to Friday), `month` (Jalali), or `5m`, `15m`, `60m` for one `day` whose trades are stored. `series`: `unadjusted` or `adjusted` (daily rows of shares only). `days`: 90, 365, 1825, 3650, `all`. Worked out on request, never stored |
 | GET | `/api/assets/` | JWT | asset catalog |
 | GET/POST | `/api/accounts/` | JWT | list / create accounts |
 | GET/PATCH/DELETE | `/api/accounts/<id>/` | JWT | account detail |

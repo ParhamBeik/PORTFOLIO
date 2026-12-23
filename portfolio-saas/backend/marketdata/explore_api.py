@@ -18,13 +18,15 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from . import jalali
+from . import candles as candle_math, jalali
 from .catalog import search_filter, search_text
 from .codal_classification import classify_announcement
 from .codal_discovery import discovery_status, promoting
 from .codal_statements import balance_reconciles, income_reconciles
 from .codal_storage import CodalBlockedStorage, load_artifact
 from .coverage_report import classify_archive_state
+from .currency import canonical_symbol
+from .integrity import is_secondary_line
 from .models import (
     ArchiveFetchState,
     CodalAnnouncement,
@@ -33,9 +35,11 @@ from .models import (
     CodalReport,
     CodalVerification,
     DailyStockHistory,
+    GoldCurrencyHistory,
     MarketCandle,
     MarketInstrument,
     StockSymbolMetadata,
+    TickSummaryCoverage,
 )
 
 
@@ -563,6 +567,123 @@ class StockDossierView(APIView):
             "balance_sheet": _balance_sheets(symbol, start, end_jalali, latest=latest_reports),
             "monthly_sales": _monthly_sales(symbol, start, end_jalali),
         })
+
+
+class CandleView(APIView):
+    """Candles for one share, fund, currency, gold or crypto symbol.
+
+    `step`: day, week, month, or 5m, 15m, 60m for one day whose trades are stored.
+    Worked out on request from stored rows; see `marketdata.candles`.
+    """
+
+    STEPS = (*candle_math.PERIODS, *candle_math.MINUTES)
+    SERIES = {"adjusted": MarketCandle.ADJUSTED, "unadjusted": MarketCandle.UNADJUSTED}
+
+    def get(self, request, symbol):
+        step = request.query_params.get("step", "week")
+        if step not in self.STEPS:
+            raise ValidationError({"step": f"Choose one of: {', '.join(self.STEPS)}."})
+        series = request.query_params.get("series")
+        if series is not None and series not in self.SERIES:
+            raise ValidationError({"series": "Choose adjusted or unadjusted."})
+
+        instrument = MarketInstrument.objects.filter(
+            source=MarketInstrument.Source.TSETMC,
+            category__in=[MarketInstrument.Category.STOCK, MarketInstrument.Category.ETF],
+            eligible=True, symbol=symbol,
+        ).first()
+        if step in candle_math.MINUTES:
+            return Response(self._in_day(request, instrument, step, series))
+
+        today = jalali.tehran_day()
+        since = self._since(request, step, today)
+        until = jalali.from_gregorian(today)
+        if instrument is not None:
+            head = self._share_head(instrument, series or "unadjusted")
+            sessions, left_out = candle_math.share_sessions(
+                symbol, self.SERIES[head["series"]], since, until,
+            )
+        else:
+            if series is not None:
+                raise ValidationError({"series": "Only shares and funds have adjusted prices."})
+            symbol = canonical_symbol(symbol)
+            newest = GoldCurrencyHistory.objects.filter(symbol=symbol).order_by("-date").first()
+            if newest is None:
+                raise NotFound("No stored prices for this symbol were found.")
+            unit, currency = candle_math.unit_label(newest.unit)
+            head = {
+                "symbol": symbol, "name": newest.name, "kind": "currency_gold_crypto",
+                "board": None, "main_symbol": None, "series": "quoted",
+                "unit": unit, "currency": currency, "volume_unit": None,
+            }
+            sessions, left_out = candle_math.quote_sessions(symbol, newest.unit, since, until)
+        return Response({
+            **head,
+            "step": step,
+            "stored_through": sessions[-1][0] if sessions else None,
+            # Days the warehouse judged wrong, or quoted in another unit.
+            "left_out_days": left_out,
+            "candles": candle_math.group_sessions(sessions, step, today),
+        })
+
+    @staticmethod
+    def _since(request, step, today):
+        """First Jalali day to read: a whole period, never a cut-off one."""
+        raw = request.query_params.get("days", "365")
+        # A daily candle for every stored day is over a megabyte.
+        if raw == "all" and step != "day":
+            return None
+        if not raw.isascii() or not raw.isdigit() or int(raw) not in StockDossierView.WINDOWS:
+            raise ValidationError({
+                "days": "Choose 90, 365, 1825, or 3650 days; week and month also take all.",
+            })
+        start, _ = candle_math.period_bounds(today - timedelta(days=int(raw)), step)
+        return jalali.from_gregorian(start)
+
+    @staticmethod
+    def _share_head(instrument, series):
+        symbol = instrument.symbol
+        # The block and odd-lot boards are symbols of their own (فولاد2), so
+        # their trades never reach the main line's candles.
+        secondary = is_secondary_line(symbol)
+        return {
+            "symbol": symbol,
+            "name": instrument.name,
+            "kind": "fund" if instrument.category == MarketInstrument.Category.ETF else "share",
+            "board": "block_or_odd_lot" if secondary else "main",
+            "main_symbol": symbol[:-1].strip() if secondary else symbol,
+            "series": series,
+            "unit": "Rial per share",
+            "currency": "IRR",
+            "volume_unit": "shares",
+        }
+
+    def _in_day(self, request, instrument, step, series):
+        if instrument is None:
+            raise NotFound("In-day candles exist only for eligible TSE shares and funds.")
+        if series == "adjusted":
+            raise ValidationError({"series": "In-day candles are unadjusted: they come from the trades."})
+        symbol = instrument.symbol
+        days = candle_math.trade_days(symbol)
+        asked = request.query_params.get("day")
+        day = jalali.normalize_jalali(asked) if asked else (days[-1] if days else None)
+        if day is not None and not jalali.is_jalali(day):
+            raise ValidationError({"day": "Give one day as YYYY-MM-DD."})
+        # A few symbols have no complete list yet; for them the one day is asked directly.
+        listed = TickSummaryCoverage.objects.filter(symbol=symbol).exists()
+        rows = candle_math.in_day_rows(symbol, day) if day and (day in days or not listed) else []
+        return {
+            **self._share_head(instrument, "unadjusted"),
+            "step": step,
+            "day": day,
+            "day_stored": bool(rows),
+            "stored_days": days,
+            "stored_days_complete": listed,
+            "daily_check": candle_math.daily_check(symbol, day, rows),
+            "candles": candle_math.group_minutes(
+                rows, day, candle_math.MINUTES[step], jalali.tehran_now(),
+            ),
+        }
 
 
 def _codal_discovery_coverage(symbol):
