@@ -52,25 +52,17 @@ SAMPLE_DAILY_ROWS = [
     },
 ]
 
-SAMPLE_SHARE_CHANGES = [
-    {
-        "dEven": 20261209,
-        "numberOfShareOld": 1000000,
-        "numberOfShareNew": 2000000,
-    }
-]
-
-
 def test_build_adjusted_candles_scales_pre_split_rows():
-    res = tsetmc_direct.build_adjusted_candles(SAMPLE_DAILY_ROWS, SAMPLE_SHARE_CHANGES)
+    res = tsetmc_direct.build_adjusted_candles(SAMPLE_DAILY_ROWS)
     candles = res["candle_daily_adjusted"]
     assert len(candles) == 2
-    # Pre-split day (20261208 < 20261209) scaled by 0.5x price, 2x volume
-    assert candles[0]["close"] == pytest.approx(5100.0)
+    # The exchange opened day two from 5,100 after an official close of 10,200:
+    # half the price. The last trade is the close, and volume stays as traded.
+    assert candles[0]["close"] == pytest.approx(5150.0)
     assert candles[0]["open"] == pytest.approx(5000.0)
-    assert candles[0]["volume"] == 1000000
+    assert candles[0]["volume"] == 500000
     # Post-split day unchanged
-    assert candles[1]["close"] == pytest.approx(5200.0)
+    assert candles[1]["close"] == pytest.approx(5250.0)
     assert candles[1]["volume"] == 1000000
 
 
@@ -126,7 +118,6 @@ def test_archive_routes_all_six_endpoints_to_tsetmc_direct(settings):
     with (
         patch.object(tsetmc_direct, "fetch_daily_history", return_value=SAMPLE_DAILY_ROWS) as m_daily,
         patch.object(tsetmc_direct, "fetch_client_type_history", return_value=client_type_rows),
-        patch.object(tsetmc_direct, "fetch_share_changes", return_value=SAMPLE_SHARE_CHANGES),
         patch.object(tsetmc_direct, "fetch_shareholders", return_value=shareholder_rows),
         patch.object(tsetmc_direct, "fetch_trade_history", return_value=tick_rows),
     ):

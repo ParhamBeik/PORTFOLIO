@@ -1664,6 +1664,7 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
         symbols = list(symbols)
 
     rejected_count = 0
+    withdrawn_count = reopened_count = 0
     actions_created_count = 0
     
     # Reports list for dry-run
@@ -1733,6 +1734,7 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
             ).delete()
         action_dates = set(CorporateAction.objects.filter(symbol=symbol).values_list("date", flat=True))
         
+        adjusted_spikes = set()
         for timeframe in (MarketCandle.UNADJUSTED, MarketCandle.ADJUSTED):
             raw_rows = MarketCandle.objects.filter(
                 symbol=symbol,
@@ -1752,6 +1754,8 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
                 corporate_action_dates=action_dates,
                 max_log_return=stock_threshold,
             ):
+                if timeframe == MarketCandle.ADJUSTED:
+                    adjusted_spikes.add(rejection.record["date"])
                 proposed_rejections.append({
                     "symbol": symbol,
                     "date": rejection.record["date"],
@@ -1769,8 +1773,31 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
                     )
                     if created:
                         rejected_count += 1
+                    elif row.disposition == "recovered":
+                        row.disposition, row.recovered_at = "quarantined", None
+                        reopened_count += 1
+                        row.save(update_fields=["disposition", "recovered_at", "last_seen"])
+                        rejected_count += 1
                 else:
                     rejected_count += 1
+
+        # A verdict must not outlive its cause: after an adjusted series is put
+        # back on one base, the old cliff day is an ordinary price again.
+        if not dry_run:
+            withdrawn_count += (
+                RejectedRecord.objects.filter(
+                    endpoint=f"series:{MarketCandle.ADJUSTED}", symbol=symbol,
+                    reason="series_spike", disposition="quarantined",
+                )
+                .exclude(date__in=adjusted_spikes)
+                .update(disposition="recovered", recovered_at=timezone.now())
+            )
+
+    if withdrawn_count or reopened_count:
+        # An update moves no max id, so cached returns need the nudge.
+        from portfolio.services.returns import bump_price_epoch
+
+        bump_price_epoch()
 
     # 2. Gold / Currency screening (F3)
     if gold_symbols is None:
@@ -1831,6 +1858,7 @@ def nightly_series_validation(dry_run=False, symbols=None, gold_symbols=None):
         "gold_currency_symbols_examined": len(gold_symbols),
         "proposed_rejections": proposed_rejections,
         "spikes_rejected": rejected_count,
+        "spikes_withdrawn": withdrawn_count,
     }
     _finish_ok(
         _ledgered("nightly_series_validation", destination_table="RejectedRecord"),
