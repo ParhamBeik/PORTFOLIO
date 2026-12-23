@@ -33,9 +33,11 @@ image="timescale/timescaledb:2.17.2-pg16"
 box="restore-rehearsal-$$"
 work="$(mktemp -d)"
 trap 'docker rm -f -v "${box}" >/dev/null 2>&1 || true; rm -rf "${work}"' EXIT
+# Counting the tick table locks its 2,459 child tables and their 9,836 indexes at
+# once (measured 2026-12-23). The default of 64 ran out of room for that.
 docker run -d --name "${box}" --network none --memory 768m --cpus 1 --cpu-shares 64 \
   -e POSTGRES_USER=portfolio -e POSTGRES_HOST_AUTH_METHOD=trust "${image}" \
-  -c shared_buffers=128MB -c max_wal_size=256MB -c fsync=off -c autovacuum=off >/dev/null
+  -c shared_buffers=128MB -c max_locks_per_transaction=1024 -c max_wal_size=256MB -c fsync=off -c autovacuum=off >/dev/null
 inside() { docker exec -i "${box}" nice -n 19 "$@"; }
 q() { inside psql -X -At -v ON_ERROR_STOP=1 -U portfolio -d "${2:-rehearsal}" -c "$1" </dev/null; }
 decrypt() {
@@ -48,6 +50,8 @@ for attempt in $(seq 60); do
   [[ "${attempt}" != 60 ]] || fail "the throwaway database did not start"
   sleep 1
 done
+
+echo "ok  throwaway database started, $(q "SHOW shared_memory_size" postgres) of its 768 MB is shared memory"
 
 began="${SECONDS}"
 decrypt | inside pg_restore -f - | LC_ALL=C nice -n 19 awk '
@@ -76,7 +80,7 @@ echo "ok  restored in $((SECONDS - began)) s, database size $(q "SELECT pg_size_
 checked=0 differing=0
 while read -r table; do
   want="$(awk -v t="public.${table}" '$1 == t {print $2}' "${work}/rows")"
-  got="$(q "SELECT count(*) FROM public.${table}")"
+  got="$(q "SELECT count(*) FROM public.${table}")" || fail "could not count ${table} (the database's own error is above)"
   checked=$((checked + 1))
   if [[ "${got}" != "${want}" ]]; then
     differing=$((differing + 1))

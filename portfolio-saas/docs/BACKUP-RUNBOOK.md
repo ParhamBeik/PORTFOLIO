@@ -125,7 +125,7 @@ succeeded for 48 hours.
 | --- | --- |
 | Does the restore method work? | Yes, on made-up data only. GitHub runs it (`restore-test.yml`). |
 | Is the newest real backup whole? | Yes. It was read on the server from start to end in 3 min 8 s: 39.9 GB unpacked. The member tables that were counted had as many rows as the live ones. |
-| Has a real backup been restored? | **Not yet, not even in part.** The rehearsal below does the part that fits on the server. |
+| Has a real backup been restored? | **In part, but not yet checked.** The rehearsal below loaded the part that fits on the server in 136 s (604 MB). Then its counting step stopped: the throwaway database allowed too few locks. That is fixed; it has to be run again. |
 | How long does a full restore take? | Not measured. A guess is 30 to 60 minutes, plus copying the file to the new machine. |
 
 The nightly job used to read only the dump's table of contents, which sits at the
@@ -162,8 +162,11 @@ memory and 60 GB of disk, install Docker, and delete the machine afterwards.
    (a dump does not load without the user `portfolio`):
 
    ```bash
-   docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+   docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16 -c max_locks_per_transaction=1024
    ```
+
+   The last setting matters: the tick table has about 2,500 child tables, and
+   counting it fails with "out of shared memory" on the default.
 
 3. Run the check inside it (the image needs three small tools first):
 
