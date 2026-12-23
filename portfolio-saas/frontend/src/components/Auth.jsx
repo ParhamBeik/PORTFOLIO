@@ -4,14 +4,17 @@ import {
   auth,
   login,
   me,
+  phoneSignIn,
   register,
   registrationStatus,
   requestPasswordReset,
+  requestPhoneCode,
   resendConfirmation,
   sessionExpiry,
 } from "../api.js";
 import { useApi } from "../useApi.js";
 import Logo from "./Logo.jsx";
+import PhoneCode from "./PhoneCode.jsx";
 import { Button, Input } from "./ui.jsx";
 import LanguageToggle from "./LanguageToggle.jsx";
 import { useT } from "../i18n.js";
@@ -62,6 +65,17 @@ function friendlyError(msg) {
   return msg || "An unexpected error occurred.";
 }
 
+function LegalLine({ t }) {
+  return (
+    <p className="mt-3 text-center text-xs text-muted" data-testid="auth-legal">
+      {t("By creating an account you accept the")}{" "}
+      <Link to="/terms" target="_blank" className="underline">{t("Terms of Use")}</Link>{" "}
+      {t("and the")}{" "}
+      <Link to="/privacy" target="_blank" className="underline">{t("Privacy Notice")}</Link>.
+    </p>
+  );
+}
+
 export default function Auth({ onAuthed, initialMode = "login" }) {
   const t = useT();
   const registration = useApi(registrationStatus, []);
@@ -82,12 +96,20 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
   const [unconfirmed, setUnconfirmed] = useState(false);
   const [website, setWebsite] = useState("");
 
+  // The phone comes first wherever the server can send codes. Null until the
+  // visitor picks, and typing an email address counts as picking.
+  const [method, setMethod] = useState(null);
+  const phoneOffered = registration.data?.phone_sign_in === true;
+  const byPhone = phoneOffered && method !== "email";
+
   const registering = mode === "signup";
   const forgetting = mode === "forgot";
   const emailValid = EMAIL_RE.test(email.trim());
   const checks = getPasswordChecks(password, confirmPassword, registering);
   const strength = calculateStrength(password, checks);
-  const registrationOpen = registration.data?.registration_open === true;
+  // `registration_open` is also true when only phone sign-up works.
+  const registrationOpen =
+    (registration.data?.email_sign_up_open ?? registration.data?.registration_open) === true;
   const registrationClosed = registering && !registrationOpen;
   // Both flags fail closed: until the status request resolves (or if it fails)
   // `data` is null, so we neither offer a signup tab nor promise a reset email.
@@ -107,6 +129,7 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
   };
 
   const handleEmailChange = (value) => {
+    setMethod("email");
     setEmail(value);
     if (value && !EMAIL_RE.test(value.trim())) {
       setFieldError((cur) => ({ ...cur, email: "Enter a valid email address." }));
@@ -132,6 +155,12 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
     }
   };
 
+  const enter = async (data) => {
+    auth.tokens = data;
+    sessionExpiry.set(data.session_expires_at);
+    onAuthed(await me());
+  };
+
   async function submit(e) {
     e.preventDefault();
     if (busy) return;
@@ -149,10 +178,7 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
         setConfirmSent("signup");
         return;
       }
-      const data = await login(email.trim(), password);
-      auth.tokens = data;
-      sessionExpiry.set(data.session_expires_at);
-      onAuthed(await me());
+      await enter(await login(email.trim(), password));
     } catch (err) {
       if (err.reason === "email_unconfirmed") {
         setUnconfirmed(true);
@@ -193,14 +219,16 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
     }
   }
 
+  // The code step has its own form, and a form cannot sit inside another.
+  const Card = byPhone ? "div" : "form";
+
   return (
     <div className="flex min-h-screen items-center justify-center px-4">
       <main>
-      <form
+      <Card
         data-testid="auth-card"
         className="w-full max-w-md rounded-xl border border-border bg-panel p-5"
-        onSubmit={submit}
-        noValidate
+        {...(byPhone ? {} : { onSubmit: submit, noValidate: true })}
       >
         <div className="mb-6">
           {/* Signed out there is no header, so the language switch lives on
@@ -213,7 +241,9 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
             <LanguageToggle />
           </div>
           <p className="mt-1 text-sm text-muted">
-            {t(forgetting
+            {t(byPhone
+              ? "Sign in or create an account with your mobile number. We send you a one-time code."
+              : forgetting
               ? "Enter the email on the account. If it exists, we send a reset link."
               : registering
                 ? "Create your account to start tracking multi-asset portfolios live."
@@ -221,6 +251,34 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
           </p>
         </div>
 
+        {byPhone ? (
+          <>
+            {registration.data.phone_sign_up_open === false && (
+              <div
+                data-testid="auth-registration-closed"
+                role="status"
+                className="mb-4 rounded-lg border border-[var(--c-warn-text)] bg-panel-2 px-4 py-3 text-sm text-[var(--c-warn-text)]"
+              >
+                {t("New memberships are currently closed. Existing users can still sign in.")}
+              </div>
+            )}
+            <PhoneCode
+              testId="auth-phone"
+              send={requestPhoneCode}
+              check={async (phone, code) => enter(await phoneSignIn(phone, code))}
+            />
+            <LegalLine t={t} />
+            <p className="mt-4 border-t border-border pt-4 text-center text-xs text-muted" data-testid="auth-phone-email-hint">
+              {t("Already have an account with email? Sign in with email first, then add your number from the account menu.")}
+            </p>
+            <div className="mt-2 text-center">
+              <Button variant="link" data-testid="auth-use-email" onClick={() => setMethod("email")}>
+                Use email and password
+              </Button>
+            </div>
+          </>
+        ) : (
+        <>
         <div
           role="tablist"
           aria-label={t("Authentication mode")}
@@ -315,8 +373,8 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
         )}
 
         {registering && (
-          // Honeypot: off-screen and out of the tab order, so only a bot fills it.
-          <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
+          // Honeypot: clipped in place and out of the tab order, so only a bot fills it.
+          <div aria-hidden="true" className="sr-only">
             <label htmlFor="auth-website">Website</label>
             <input
               id="auth-website"
@@ -496,15 +554,17 @@ export default function Auth({ onAuthed, initialMode = "login" }) {
         >
           {t(busy ? "Working…" : forgetting ? "Send reset link" : registering ? "Create account" : "Sign in")}
         </Button>
-        {registering && (
-          <p className="mt-3 text-center text-xs text-muted" data-testid="auth-legal">
-            {t("By creating an account you accept the")}{" "}
-            <Link to="/terms" target="_blank" className="underline">{t("Terms of Use")}</Link>{" "}
-            {t("and the")}{" "}
-            <Link to="/privacy" target="_blank" className="underline">{t("Privacy Notice")}</Link>.
-          </p>
+        {registering && <LegalLine t={t} />}
+        {phoneOffered && (
+          <div className="mt-4 text-center">
+            <Button variant="link" data-testid="auth-use-phone" onClick={() => { switchMode("login"); setMethod("phone"); }}>
+              Use a phone code
+            </Button>
+          </div>
         )}
-      </form>
+        </>
+        )}
+      </Card>
       </main>
     </div>
   );

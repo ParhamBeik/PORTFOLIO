@@ -174,6 +174,25 @@ for (const width of [390, 1280]) {
   });
 }
 
+// The header's blur boxes in anything fixed inside it: these dialogs opened cut
+// down to the header's own height, with their buttons out of reach.
+for (const width of [393, 1280]) {
+  test(`dialogs from the account menu open whole at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await fixtureApi(page);
+    await page.goto("/");
+    if (width < 768) await page.getByTestId("nav-toggle").click();
+    await page.getByTestId(width < 768 ? "user-email-mobile" : "user-email").click();
+    for (const name of ["password", "delete"]) {
+      await page.getByTestId(name === "password" ? "account-change-password" : "account-delete").click();
+      await expect(page.getByTestId(`account-${name}-modal`)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId(`account-${name}-submit`)).toBeInViewport({ ratio: 1 });
+      await page.getByTestId(`account-${name}-modal-close`).click();
+      await expect(page.getByTestId("account-menu")).toBeVisible();
+    }
+  });
+}
+
 test("the Persian UI leaves no English on Home or in the add dialog", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 860 });
   await fixtureApi(page, { lang: "fa" });
@@ -240,6 +259,25 @@ test("the Persian sign-in page leaves no English, and offers the language switch
     expect(english.filter((s) => s !== "Holdings"), mode).toEqual([]);
   }
 });
+
+// The anti-robot field used to sit 10,000 px to the left, which a right-to-left
+// page can scroll to: the Persian form opened off screen on a phone.
+for (const lang of ["fa", "en"]) {
+  for (const width of [393, 1280]) {
+    test(`/signup is exactly as wide as a ${width}px window (${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      await page.addInitScript((l) => localStorage.setItem("lang", l), lang);
+      await page.route("**/api/**", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: '{"registration_open":true,"self_service_reset":true}' }));
+      await page.goto("/signup");
+      const trap = page.locator("#auth-website");
+      await expect(trap).toHaveAttribute("tabindex", "-1");
+      const [pageWidth, windowWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      expect(pageWidth).toBe(windowWidth);
+      await expect(page.getByTestId("auth-email-input")).toBeInViewport();
+    });
+  }
+}
 
 test("switching language on an open page re-renders all of its text", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

@@ -1,4 +1,11 @@
 from django.urls import path
+from .phone_views import (
+    PhoneCodeView,
+    PhoneDeleteCodeView,
+    PhoneLinkCodeView,
+    PhoneLinkView,
+    PhoneSignInView,
+)
 from .views import (
     AdminPasswordResetLinkView,
     AdminUserDetailView,
@@ -16,6 +23,7 @@ from .views import (
     MobileChangePasswordView,
     MobileLogoutView,
     MobileLogoutAllView,
+    MobilePhoneSignInView,
     MobileRegisterView,
     MobileTokenObtainPairView,
     MobileTokenRefreshView,
@@ -32,6 +40,12 @@ urlpatterns = [
     path("mobile/logout/", MobileLogoutView.as_view(), name="mobile-logout"),
     path("mobile/logout-all/", MobileLogoutAllView.as_view(), name="mobile-logout-all"),
     path("mobile/change-password/", MobileChangePasswordView.as_view(), name="mobile-change-password"),
+    path("mobile/phone/sign-in/", MobilePhoneSignInView.as_view(), name="mobile-phone-sign-in"),
+    path("phone/code/", PhoneCodeView.as_view(), name="phone-code"),
+    path("phone/sign-in/", PhoneSignInView.as_view(), name="phone-sign-in"),
+    path("phone/link/code/", PhoneLinkCodeView.as_view(), name="phone-link-code"),
+    path("phone/link/", PhoneLinkView.as_view(), name="phone-link"),
+    path("phone/delete-code/", PhoneDeleteCodeView.as_view(), name="phone-delete-code"),
     path("register/", RegisterView.as_view(), name="register"),
     path("verify-email/", EmailConfirmView.as_view(), name="verify-email"),
     path("verify-email/resend/", EmailConfirmResendView.as_view(), name="verify-email-resend"),
