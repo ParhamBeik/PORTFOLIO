@@ -157,10 +157,11 @@ memory and 60 GB of disk, install Docker, and delete the machine afterwards.
 
 1. Copy to it: `restore_check.sh`, the newest `.dump.enc`, its `.sha256`, and the
    passphrase in a file named `pass`. Put all four in one empty folder.
-2. In that folder, start a database with production's exact version:
+2. In that folder, start a database with production's exact version and user name
+   (a dump does not load without the user `portfolio`):
 
    ```bash
-   docker run -d --name restore -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+   docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
    ```
 
 3. Run the check inside it (the image needs three small tools first):
@@ -170,7 +171,7 @@ memory and 60 GB of disk, install Docker, and delete the machine afterwards.
    ```
 
    ```bash
-   docker exec -e PGHOST=/var/run/postgresql -e PGUSER=postgres -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
+   docker exec -e PGHOST=/var/run/postgresql -e PGUSER=portfolio -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
    ```
 
 It must end with `restore check passed`. Repeat after a TimescaleDB upgrade, and
@@ -182,7 +183,7 @@ On a new server, start only the `db` service, then use the same order as
 `restore_check.sh`, but into the real database name:
 
 1. Create an empty database and run `CREATE EXTENSION timescaledb`. The version
-   must match the old server's.
+   must match the old server's, and the database user must be `portfolio`.
 2. `SELECT timescaledb_pre_restore();`
 3. Decrypt and restore:
 

@@ -28,16 +28,16 @@ memory_mb="$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)"
 (( disk_used <= ${MAX_DISK_PERCENT:-81} )) || fail "the disk is ${disk_used}% full; not starting"
 (( memory_mb >= 1400 )) || fail "only ${memory_mb} MB of memory is free; not starting"
 
-# Same version as production, or the dump does not load.
+# Same version and user name as production, or the dump does not load.
 image="timescale/timescaledb:2.17.2-pg16"
 box="restore-rehearsal-$$"
 work="$(mktemp -d)"
 trap 'docker rm -f -v "${box}" >/dev/null 2>&1 || true; rm -rf "${work}"' EXIT
 docker run -d --name "${box}" --network none --memory 768m --cpus 1 --cpu-shares 64 \
-  -e POSTGRES_HOST_AUTH_METHOD=trust "${image}" \
+  -e POSTGRES_USER=portfolio -e POSTGRES_HOST_AUTH_METHOD=trust "${image}" \
   -c shared_buffers=128MB -c max_wal_size=256MB -c fsync=off -c autovacuum=off >/dev/null
 inside() { docker exec -i "${box}" nice -n 19 "$@"; }
-q() { inside psql -X -At -v ON_ERROR_STOP=1 -U postgres -d "${2:-rehearsal}" -c "$1" </dev/null; }
+q() { inside psql -X -At -v ON_ERROR_STOP=1 -U portfolio -d "${2:-rehearsal}" -c "$1" </dev/null; }
 decrypt() {
   nice -n 19 openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 -pass "file:${BACKUP_PASSPHRASE_FILE}" -in "${dump}"
 }
@@ -68,7 +68,7 @@ began="${SECONDS}"
 q "CREATE DATABASE rehearsal TEMPLATE template0" postgres >/dev/null
 q "CREATE EXTENSION timescaledb" >/dev/null 2>&1 || fail "TimescaleDB is not available"
 q "SELECT timescaledb_pre_restore()" >/dev/null
-decrypt | inside pg_restore --exit-on-error --no-owner --no-acl -L /tmp/list -U postgres -d rehearsal \
+decrypt | inside pg_restore --exit-on-error --no-owner --no-acl -L /tmp/list -U portfolio -d rehearsal \
   || fail "the restore stopped with an error"
 q "SELECT timescaledb_post_restore()" >/dev/null
 echo "ok  restored in $((SECONDS - began)) s, database size $(q "SELECT pg_size_pretty(pg_database_size('rehearsal'))")"

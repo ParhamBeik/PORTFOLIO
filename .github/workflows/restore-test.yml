@@ -35,17 +35,19 @@ jobs:
       postgres:
         image: timescale/timescaledb:2.17.2-pg16
         env:
-          POSTGRES_USER: postgres
+          # Production's own user. A dump names it as the owner of TimescaleDB's
+          # jobs, so a restore needs it; with another name here nobody noticed.
+          POSTGRES_USER: portfolio
           POSTGRES_PASSWORD: postgres
         ports: ['5432:5432']
         options: >-
-          --health-cmd "pg_isready -U postgres"
+          --health-cmd "pg_isready -U portfolio"
           --health-interval 10s --health-timeout 5s --health-retries 5
     env:
       PGHOST: localhost
-      PGUSER: postgres
+      PGUSER: portfolio
       PGPASSWORD: postgres
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/synthetic
+      DATABASE_URL: postgresql://portfolio:postgres@localhost:5432/synthetic
       DJANGO_DEBUG: '1'
       ENVIRONMENT: dev
     defaults:
@@ -154,7 +156,7 @@ jobs:
         run: |
           mkdir "${RUNNER_TEMP}/work" && cd "${RUNNER_TEMP}/work"
           cp "${RUNNER_TEMP}"/downloaded/* "${RUNNER_TEMP}/pass" "${GITHUB_WORKSPACE}/portfolio-saas/scripts/restore_check.sh" .
-          docker run -d --name restore -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
+          docker run -d --name restore -e POSTGRES_USER=portfolio -e POSTGRES_PASSWORD=throwaway -v "$PWD:/work:ro" timescale/timescaledb:2.17.2-pg16
           docker exec restore apk add --no-cache bash openssl coreutils
           sleep 10
-          docker exec -e PGHOST=/var/run/postgresql -e PGUSER=postgres -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
+          docker exec -e PGHOST=/var/run/postgresql -e PGUSER=portfolio -e BACKUP_PASSPHRASE_FILE=/work/pass restore bash -c 'bash /work/restore_check.sh /work/daily-*.dump.enc'
