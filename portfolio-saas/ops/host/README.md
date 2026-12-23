@@ -252,18 +252,16 @@ backup runs. Every "undo" puts back the copy saved in step 0.
    ssh vps 'docker update --cpus=0.25 bama-ml portfolio-saas-celery_worker_codal-1 portfolio-saas-celery_worker_archive-1'
    ```
 
-10. Weekly clean-up and release script: old images. Step 4 again, plus
-   `app-release`, which now keeps two of each image instead of five. Not during a
-   release.
+10. Weekly clean-up: it now keeps the images a roll back needs.
 
    ```bash
-   ssh vps 'cp -pn /usr/local/sbin/app-release /root/host-ops-undo/ && cp -p /usr/local/sbin/vps-self-optimize.sh /root/host-ops-undo/vps-self-optimize.before-images.sh && cd /opt/apps/portfolio-repo/portfolio-saas/ops/host && install -m 755 app-release vps-self-optimize.sh /usr/local/sbin/'
+   ssh vps 'cp -p /usr/local/sbin/vps-self-optimize.sh /root/host-ops-undo/vps-self-optimize.before-images.sh && install -m 755 /opt/apps/portfolio-repo/portfolio-saas/ops/host/vps-self-optimize.sh /usr/local/sbin/'
    ```
 
    Undo:
 
    ```bash
-   ssh vps 'install -m 755 /root/host-ops-undo/app-release /usr/local/sbin/app-release && install -m 755 /root/host-ops-undo/vps-self-optimize.before-images.sh /usr/local/sbin/vps-self-optimize.sh'
+   ssh vps 'install -m 755 /root/host-ops-undo/vps-self-optimize.before-images.sh /usr/local/sbin/vps-self-optimize.sh'
    ```
 
 11. Check: every line should say `same`.
@@ -272,7 +270,7 @@ backup runs. Every "undo" puts back the copy saved in step 0.
    portfolio-saas/ops/host/check_drift.sh
    ```
 
-The crontab and `vps-disk-watermark.sh` are unchanged.
+The crontab, `app-release` and `vps-disk-watermark.sh` are unchanged.
 
 ## Known, and left alone
 

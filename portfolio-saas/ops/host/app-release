@@ -98,12 +98,10 @@ fi
 IMAGE_TAG="$sha" bash "$dir/$script"
 echo "$sha" > "$dir/.release"
 
-# Keep the two newest of each image, and always this release and the one before it
-# (after a roll back those are not the newest).
 docker images --filter "reference=ghcr.io/parhambeik/$images-*" --format '{{.Repository}}' | sort -u |
   while read -r repo; do
     docker images "$repo" --format '{{.CreatedAt}}\t{{.Repository}}:{{.Tag}}' | grep -v ':latest$' |
-      sort -r | tail -n +3 | cut -f2 | grep -v -e ":$sha\$" -e ":$prev\$" | xargs -r docker rmi >/dev/null 2>&1 || true
+      sort -r | tail -n +6 | cut -f2 | xargs -r docker rmi >/dev/null 2>&1 || true
   done
 docker images "local/${app}-deps" --format '{{.Repository}}:{{.Tag}}' | tail -n +3 | xargs -r docker rmi >/dev/null 2>&1 || true
 docker image prune -f >/dev/null

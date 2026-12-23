@@ -399,8 +399,6 @@ case "$1 $2" in
   "create --pull") echo "held-$4" ;;
   "images --format") cat {self.tmp}/images ;;
   "image inspect") [[ "$3" != *frontend:two ]] ;;  # a name the prune took
-  "images --filter") cut -f2 {self.tmp}/images | grep ^ghcr ;;
-  "images ghcr"*) awk -F'\\t' -v r="$2" '$2 == r {{print $1 "\\t" $2 ":" $3}}' {self.tmp}/images ;;
 esac
 """)
         return lambda: log.read_text().splitlines()
@@ -425,25 +423,6 @@ esac
         self.assertTrue(all(steps.index(s) < prune for s in steps if s.startswith("create")))
         self.assertEqual([s for s in steps if s.startswith("tag")], [f"tag s2 {site}:two"])
         self.assertGreater(steps.index("rm -v " + " ".join(f"held-{i}" for i in held)), prune)
-
-    def test_a_release_keeps_itself_and_the_one_before(self):
-        repo, name = self.tmp / "repo", "ghcr.io/parhambeik/portfolio-backend"
-        (repo / "portfolio-saas/scripts").mkdir(parents=True)
-        (repo / "portfolio-saas/scripts/deploy.sh").write_text("")
-        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.test"]
-        for step in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
-            subprocess.run(git + step, check=True)
-        sha = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
-        (repo / ".release").write_text("before\n")
-        script = self.tmp / "app-release"
-        script.write_text((HOST / "app-release").read_text().replace("/opt/apps/portfolio-repo", str(repo)))
-        # A roll back: this release and the one before it are the two oldest images.
-        log = self.images([(f"2026-12-0{day}", name, tag, tag) for day, tag in
-                           enumerate((sha, "before", "old", "newer", "newest"), 1)] + [("2026-12-09", name, "latest", "l")])
-        (self.bin / "docker").chmod(0o755)
-        result = self.run_script(script, "portfolio", sha)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([s for s in log() if s.startswith("rmi")], [f"rmi {name}:old"])
 
     def test_drift_check_sees_a_changed_file_and_hides_its_content(self):
         folder = self.tmp / "host"
