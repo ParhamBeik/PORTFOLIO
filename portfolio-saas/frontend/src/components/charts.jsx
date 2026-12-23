@@ -17,7 +17,7 @@ import {
 import { CanvasRenderer } from "echarts/renderers";
 import { localDigits, useLang, useT } from "../i18n.js";
 import { useTheme } from "../theme.js";
-import { compactAxisDigits, date, dateTime, dateTick, money, moneyCompact, pct, toman, tomanCompact, trendAxisTick, signedPct, unitPrice } from "../format.js";
+import { compactAxisDigits, date, dateTime, dateTick, money, moneyCompact, monthTicks, pct, toman, tomanCompact, trendAxisTick, signedPct, unitPrice } from "../format.js";
 
 registerEcharts([
   BarChart, HeatmapChart, LineChart, PieChart, ScatterChart,
@@ -347,6 +347,29 @@ function chrome(t) {
   };
 }
 
+/**
+ * The date axis of a line chart. A long one in Persian gets month names at the
+ * starts of months (`monthTicks`); everything else keeps `dateTick`. A phone has
+ * room for three names, the longest being «اردیبهشت».
+ */
+function dateAxis(c, data, longTicks) {
+  const days = (data || []).map((d) => d.x);
+  const months = longTicks ? monthTicks(days, window.innerWidth < 640 ? 3 : 7) : null;
+  return {
+    type: "category",
+    boundaryGap: false,
+    data: days,
+    ...c.categoryAxis,
+    axisLabel: {
+      ...c.categoryAxis.axisLabel,
+      hideOverlap: true,
+      ...(months
+        ? { lineHeight: 15, interval: (i) => months.has(i), formatter: (_, i) => months.get(i) ?? "" }
+        : { formatter: (v) => dateTick(v, longTicks) }),
+    },
+  };
+}
+
 /** Tooltip rows: a colored dot carries identity, the text stays in ink tokens. */
 const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
@@ -431,14 +454,7 @@ export function AreaTrend({ data, height = 260, label = "Portfolio value over ti
         axisPointer: { type: "line", lineStyle: { color: t.axis, type: "dashed" } },
         formatter: (p) => header(date(p[0].axisValue), t) + tipRows(p, t, (v) => (currency ? unitPrice(v, currency) : money(v, basis))),
       },
-      xAxis: {
-        type: "category",
-        boundaryGap: false,
-        data: (data || []).map((d) => d.x),
-        ...c.categoryAxis,
-        axisLabel: { ...c.categoryAxis.axisLabel, hideOverlap: true,
-          formatter: (v) => dateTick(v, longTicks) },
-      },
+      xAxis: dateAxis(c, data, longTicks),
       yAxis: {
         type: "value", min, max, interval, ...c.valueAxis,
         axisLabel: { ...c.valueAxis.axisLabel, formatter: (v) => moneyCompact(v, basis, compactAxisDigits(max, interval)) },
@@ -488,6 +504,8 @@ export function MultiLineTrend({
   testId,
 }) {
   const t = useChartTokens();
+  // Room for a year under the Persian month names (`monthTicks`).
+  const plotBottom = useLang() === "fa" && longTicks ? 42 : 28;
   const { min, max, interval } = useMemo(() => {
     const [lo, hi] = seriesExtent(data, (series || []).map((s) => s.key));
     return niceAxis(...moneyTrendDomain(lo, hi));
@@ -495,13 +513,15 @@ export function MultiLineTrend({
   const option = useMemo(() => {
     if (!t) return null;
     const c = chrome(t);
+    const xAxis = dateAxis(c, data, longTicks);
+    if (formatX) xAxis.axisLabel.formatter = formatX;
     const ink = (s, i) => t.resolve(s.color || SERIES[i % SERIES.length]);
     return {
       ...c,
       // With names at the line ends the plot area is fixed, because the names are
       // placed from it (`EndLabels`).
       grid: endLabels
-        ? { top: PLOT.top, bottom: PLOT.bottom, left: 52, right: END_LABEL_WIDTH, containLabel: false }
+        ? { top: PLOT.top, bottom: plotBottom, left: 52, right: END_LABEL_WIDTH, containLabel: false }
         : { ...c.grid, bottom: 28 },
       tooltip: {
         trigger: "axis",
@@ -510,14 +530,7 @@ export function MultiLineTrend({
         formatter: (p) => header((formatX || date)(p[0].axisValue), t) + tipRows(p, t, (v) => formatValue(v)),
       },
       legend: endLabels ? undefined : c.legend(),
-      xAxis: {
-        type: "category",
-        boundaryGap: false,
-        data: (data || []).map((d) => d.x),
-        ...c.categoryAxis,
-        axisLabel: { ...c.categoryAxis.axisLabel, hideOverlap: true,
-          formatter: (v) => (formatX ? formatX(v) : dateTick(v, longTicks)) },
-      },
+      xAxis,
       yAxis: {
         type: "value", min, max, interval, ...c.valueAxis,
         // The default compact formatter gets enough decimals to keep ticks
@@ -549,7 +562,7 @@ export function MultiLineTrend({
       })),
       animation: false,
     };
-  }, [series, data, t, longTicks, formatValue, formatAxis, formatX, endLabels, zeroLine, min, max, interval]);
+  }, [series, data, t, longTicks, formatValue, formatAxis, formatX, endLabels, zeroLine, plotBottom, min, max, interval]);
 
   const chart = <EChart option={option} height={height} label={label} testId={testId} />;
   if (!endLabels) return chart;
@@ -557,12 +570,12 @@ export function MultiLineTrend({
     // Time runs to the right in both languages, so the names are always there.
     <div dir="ltr" className="relative">
       {chart}
-      <EndLabels series={series} data={data} min={min} max={max} height={height} />
+      <EndLabels series={series} data={data} min={min} max={max} bottom={height - plotBottom} height={height} />
     </div>
   );
 }
 
-const PLOT = { top: 12, bottom: 28 };
+const PLOT = { top: 12 };
 const END_LABEL_WIDTH = 104;
 const END_LABEL_GAP = 18;
 
@@ -581,9 +594,8 @@ export function placeEndLabels(wanted, { gap = END_LABEL_GAP, top = PLOT.top, bo
   return rows.sort((a, b) => a.i - b.i).map(({ want, y }) => ({ want, y }));
 }
 
-function EndLabels({ series, data, min, max, height }) {
+function EndLabels({ series, data, min, max, bottom, height }) {
   const tr = useT();
-  const bottom = height - PLOT.bottom;
   const ends = (series || []).map((s, i) => {
     const row = [...(data || [])].reverse().find((d) => d[s.key] != null && Number.isFinite(Number(d[s.key])));
     if (!row || !(max > min)) return null;
@@ -831,14 +843,7 @@ export function StackedShareTrend({
         formatter: (p) => header(date(p[0].axisValue), t) + tipRows(p, t, (v) => pct(v)),
       },
       legend: c.legend(),
-      xAxis: {
-        type: "category",
-        boundaryGap: false,
-        data: (data || []).map((d) => d.x),
-        ...c.categoryAxis,
-        axisLabel: { ...c.categoryAxis.axisLabel, hideOverlap: true,
-          formatter: (v) => dateTick(v, longTicks) },
-      },
+      xAxis: dateAxis(c, data, longTicks),
       yAxis: {
         type: "value", min, max, ...c.valueAxis,
         axisLabel: { ...c.valueAxis.axisLabel, formatter: (v) => pct(v, decimals) },

@@ -51,7 +51,7 @@ export default {
   "New accounts are closed for now. If you already have one, you can sign in.": "فعلاً ساخت حساب جدید بسته است. اگر حساب دارید، می‌توانید وارد شوید.",
   "Holdings is free to use today.": "استفاده از این سرویس امروز رایگان است.",
   "What you would see": "چه چیزی می‌بینید",
-  "Every name, amount and price here is made up for this page. None of it is a market price. T means Toman.": "همه نام‌ها، مقدارها و قیمت‌های این بخش ساختگی‌اند و هیچ‌کدام قیمت بازار نیست. حرف T یعنی تومان.",
+  "Every name, amount and price here is made up for this page. None of it is a market price. T means Toman.": "همه نام‌ها، مقدارها و قیمت‌های این بخش ساختگی‌اند و هیچ‌کدام قیمت بازار نیست.",
   "What it does not do": "چه کاری نمی‌کند",
   "It does not tell you what to buy or sell.": "نمی‌گوید چه بخرید یا بفروشید.",
   "The figures describe what you own. They are not investment, tax or legal advice.": "عددها فقط دارایی شما را توصیف می‌کنند و توصیه سرمایه‌گذاری، مالیاتی یا حقوقی نیستند.",

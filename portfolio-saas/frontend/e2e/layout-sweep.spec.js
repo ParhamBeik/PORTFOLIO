@@ -260,7 +260,8 @@ test("the Persian UI leaves no English on Home or in the add dialog", async ({ p
         const el = n.parentElement;
         if (!el || el.closest("script, style, .sr-only, [aria-hidden=true]") || !el.offsetParent) continue;
         const text = n.textContent.trim();
-        // Three Latin letters in a row is a word; "T", "$" and digits are not.
+        // Three Latin letters in a row is a word; "$" and digits are not. The
+        // letter T has its own check below.
         if (/[A-Za-z]{3,}/.test(text)) found.add(text);
       }
       return [...found];
@@ -279,6 +280,50 @@ test("the Persian UI leaves no English on Home or in the add dialog", async ({ p
   await page.getByTestId("add-transaction-category-gold").click();
   expect((await english()).filter((s) => !allowed.has(s))).toEqual([]);
 });
+
+// Persian says «تومان» for the T, which is five times as wide: every amount on
+// the page, tables and phone cards included, has to hold the longer word.
+const ledger = [
+  { id: 1, account_id: 7, account_name: accounts[0].name, kind: "buy", asset_key: "emami_coin", asset_name: "Emami Coin", asset_name_fa: "سکه امامی", quantity: "3", unit_price_tomans: "168500000", unit_price_currency: "toman", value_tomans: "505500000", pnl_tomans: "22500000", occurred_at: new Date(today - 20 * DAY).toISOString() },
+  { id: 2, account_id: 8, account_name: accounts[1].name, kind: "sell", asset_key: "kama_stock", asset_name: "Kama", asset_name_fa: "کاما", tse_symbol: "کاما", quantity: "250000", unit_price_tomans: "1650", unit_price_currency: "rial", value_tomans: "41250000", pnl_tomans: "-3250000", occurred_at: new Date(today - 9 * DAY).toISOString() },
+  { id: 3, account_id: 7, account_name: accounts[0].name, kind: "deposit", amount_tomans: "1000000000", value_tomans: "1000000000", occurred_at: new Date(today - 40 * DAY).toISOString() },
+];
+const longLines = {
+  ...benchmarks, requested_window_days: 400,
+  series: Array.from({ length: 400 }, (_, i) => ({ x: `${iso(today - (399 - i) * DAY)}T00:00:00+00:00`, portfolio: line(i, 0.05), gold_18k_gram: line(i, 0.06), usd_cash: line(i, 0.03), euro_cash: line(i, 0.031), tse_index: line(i, 0.029) })),
+};
+
+for (const width of [393, 1280]) {
+  test(`Persian amounts say تومان and fit at ${width}px, with the market over all time`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await fixtureApi(page, { lang: "fa" });
+    const json = (body) => (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
+    await page.route("**/api/ledger/**", json(ledger));
+    await page.route("**/api/analytics/benchmarks/**", json(longLines));
+    for (const route of ["/", "/activity"]) {
+      await page.goto(route);
+      await settle(page);
+      if (route === "/") {
+        await expect(page.locator("[data-testid=home-market-period] button")).toHaveCount(5);
+        await page.getByTestId("home-market-period").scrollIntoViewIfNeeded();
+        const asked = page.waitForRequest((r) => r.url().includes("window=all"));
+        await expect(page.getByTestId("home-market-period-all")).toBeInViewport({ ratio: 1 });
+        await page.getByTestId("home-market-period-all").click();
+        await asked;
+        await expect(page.getByTestId("home-market-all")).toBeVisible();
+      } else {
+        await expect(page.getByTestId("ledger-pnl").first()).toContainText("تومان");
+        // The desktop table scrolls inside its card, so the page width hides it.
+        if (width === 1280) await expect(page.getByTestId("ledger-remove").first()).toBeInViewport({ ratio: 1 });
+      }
+      const text = await page.evaluate(() => document.body.innerText);
+      expect(text).toContain("تومان");
+      expect(text.match(/.*(?<![A-Za-z])T(?![A-Za-z]).*/g), `${route} still says T`).toBeNull();
+      const { scrollWidth, offenders } = await overflow(page, width);
+      expect(scrollWidth, `${route}: ${offenders.join("; ")}`).toBeLessThanOrEqual(width);
+    }
+  });
+}
 
 test("the total stays on screen while the page scrolls, on every portfolio page", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 860 });

@@ -726,9 +726,10 @@ export default function Ledger() {
       key: "portfolio",
       header: "Portfolio",
       mobile: "meta",
-      // One line: a long portfolio name stood every row three lines tall.
+      // One line: a long portfolio name stood every row three lines tall. Narrower
+      // on a laptop, where «تومان» on three amounts pushed Remove off the edge.
       render: (r) => (
-        <span dir="auto" className="inline-block max-w-[12rem] truncate align-bottom" title={r.account_name || ""}>
+        <span dir="auto" className="inline-block max-w-[12rem] sm:max-w-[7rem] 2xl:max-w-[12rem] truncate align-bottom" title={r.account_name || ""}>
           {r.account_name || "—"}
         </span>
       ),

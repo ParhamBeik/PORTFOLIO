@@ -20,7 +20,9 @@ const LINES = {
   tse_index: { name: "Stock index", color: "var(--c-asset-stock)" },
 };
 const OPENING = [YOU, "gold_18k_gram", "usd_cash", "tse_index"];
-const WINDOW = { day: 1, 30: 30, 90: 90, 365: 365 };
+// The map and the effects have no "All": a change is measured for four spans only.
+const SPANS = [...PERIODS, { value: "all", label: "All" }];
+const WINDOW = { day: 1, 30: 30, 90: 90, 365: 365, all: "all" };
 const OVER = { day: "Today", 30: "Over 1 month", 90: "Over 3 months", 365: "Over 1 year" };
 
 const percentAxis = (v, interval) =>
@@ -59,7 +61,8 @@ export default function MarketCard({ activeId, nameOf }) {
   const nothing = state.error?.status === 400 || (state.data && !state.data.series?.length);
 
   const { lines, start, short } = useMemo(
-    () => growthSince(state.data?.series, period === "day" ? 0 : WINDOW[period]),
+    // "All" is as long as the server says it is: since tracking began.
+    () => growthSince(state.data?.series, period === "day" ? 0 : period === "all" ? state.data?.requested_window_days : WINDOW[period]),
     [state.data, period],
   );
   const rows = useMemo(() => (lines.length ? growthRows(state.data.labels, lines) : []), [state.data, lines]);
@@ -69,8 +72,9 @@ export default function MarketCard({ activeId, nameOf }) {
     [rows, on, t],
   );
 
-  // A shorter span may not be called "1 year", here or in the notes below.
-  const over = short ? t("Since {date}", { date: date(start) }) : t(OVER[period]);
+  // "All" and a shorter span are named by their first day, never as "1 year".
+  const over = short || period === "all" ? t("Since {date}", { date: date(start) }) : t(OVER[period]);
+  const longTicks = lines.length > 0 && period !== "day" && Date.parse(lines[lines.length - 1].x) - Date.parse(start) > 180 * 86400000;
   const you = rows.find((r) => r.key === YOU)?.growth ?? null;
   const against = rows.filter((r) => r.than && r.growth != null).sort((a) => (a.key === "gold_18k_gram" ? -1 : 1));
   const lead = you != null && against.length
@@ -88,7 +92,7 @@ export default function MarketCard({ activeId, nameOf }) {
       title="Your portfolio against the market"
       lead={nothing ? null : lead}
       testId="home-market"
-      actions={<Tabs options={PERIODS} value={period} onChange={setPeriod} label="Period" testId="home-market-period" />}
+      actions={<Tabs options={SPANS} value={period} onChange={setPeriod} label="Period" testId="home-market-period" />}
     >
       {nothing ? (
         <Empty testId="home-market-empty" minHeight={200}>Nothing you hold has a market price yet, so there is nothing to compare.</Empty>
@@ -102,7 +106,7 @@ export default function MarketCard({ activeId, nameOf }) {
                     series={series}
                     data={lines}
                     height={phone ? 250 : 330}
-                    longTicks={period === "365"}
+                    longTicks={longTicks}
                     formatValue={signedPct}
                     formatAxis={percentAxis}
                     formatX={period === "day" ? (x) => t(x === "now" ? "Now" : "Last close") : undefined}
@@ -192,6 +196,11 @@ function Notes({ data, period, nameOf, shortFrom }) {
           ? "Today runs from each market's last close to its newest price."
           : "These lines stop at the last daily close. The holdings list runs to the newest price, so its figures can differ a little.")}
       </p>
+      {period === "all" && (
+        <p data-testid="home-market-all">
+          {t("All runs from the day you started tracking here (30 days at least), so it can be shorter than 1 year.")}
+        </p>
+      )}
       {shortFrom && (
         <p className="text-[var(--c-warn-text)]" data-testid="home-market-short">
           {t("These lines share prices only since {date}, so this does not cover the whole period.", { date: date(shortFrom) })}
