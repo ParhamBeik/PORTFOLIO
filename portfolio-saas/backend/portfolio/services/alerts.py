@@ -242,6 +242,19 @@ def _published_at(filing):
     return jalali.to_datetime(filing["date_publish"], filing["time_publish"] or "23:59:59")
 
 
+def recent_filings(symbols, now=None, fields=()) -> dict:
+    """`{symbol: [filing]}` published in the last FILING_WINDOW_DAYS, oldest id first."""
+    oldest = jalali.from_gregorian(jalali.tehran_day(now) - timedelta(days=FILING_WINDOW_DAYS))
+    by_symbol = defaultdict(list)
+    for filing in CodalAnnouncement.objects.filter(
+        symbol__in=symbols, date_publish__gte=oldest
+    ).order_by("id").values("id", "symbol", "date_publish", "time_publish", *fields):
+        filing["published"] = _published_at(filing)
+        if filing["published"] is not None:
+            by_symbol[filing["symbol"]].append(filing)
+    return by_symbol
+
+
 def check_filings(now=None) -> int:
     """Tell people about filings published after they asked."""
     alerts = list(Alert.objects.filter(is_active=True, kind=Alert.Kind.FILING).order_by("id"))
@@ -250,14 +263,7 @@ def check_filings(now=None) -> int:
     follows = followed_companies({alert.user_id for alert in alerts if not alert.symbol})
     wanted = {alert.symbol for alert in alerts if alert.symbol}
     wanted.update(symbol for symbols in follows.values() for symbol in symbols)
-    oldest = jalali.from_gregorian(jalali.tehran_day(now) - timedelta(days=FILING_WINDOW_DAYS))
-    by_symbol = defaultdict(list)
-    for filing in CodalAnnouncement.objects.filter(
-        symbol__in=wanted, date_publish__gte=oldest
-    ).order_by("id").values("id", "symbol", "date_publish", "time_publish"):
-        filing["published"] = _published_at(filing)
-        if filing["published"] is not None:
-            by_symbol[filing["symbol"]].append(filing)
+    by_symbol = recent_filings(wanted, now)
     told = set(
         AlertEvent.objects.filter(
             user_id__in={alert.user_id for alert in alerts},

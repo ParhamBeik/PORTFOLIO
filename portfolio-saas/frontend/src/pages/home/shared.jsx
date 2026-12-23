@@ -37,7 +37,7 @@ export const nameList = (names, t) => names.map(isolate).join(t(", "));
  */
 export function holdingRows(worth, changes, activeId) {
   const id = (account, key) => `${account ?? activeId}:${key}`;
-  const effects = new Map((changes?.holdings || []).map((h) => [id(h.account_id, h.key), h.effects]));
+  const moved = new Map((changes?.holdings || []).map((h) => [id(h.account_id, h.key), h]));
   return [...(worth?.items || []), ...(worth?.hidden_items || [])]
     .map((item) => {
       const asset = item.is_hidden ? null : changes?.assets?.[item.key];
@@ -48,7 +48,10 @@ export function holdingRows(worth, changes, activeId) {
         value: Number(item.value) || 0,
         changes: asset?.changes || {},
         trend: asset?.trend || [],
-        effects: effects.get(id(item.account_id, item.key)) || {},
+        session: asset?.session || null,
+        effects: moved.get(id(item.account_id, item.key))?.effects || {},
+        beside: moved.get(id(item.account_id, item.key))?.beside || {},
+        company: item.is_hidden ? undefined : changes?.companies?.[item.key],
       };
     })
     .sort((a, b) =>

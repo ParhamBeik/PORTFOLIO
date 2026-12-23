@@ -215,7 +215,7 @@ class ValuationView(APIView):
 
 
 class HoldingChangesView(APIView):
-    """How much each holding moved, and what that did to the total.
+    """How much each holding moved, what that did to the total, and what stands beside it.
 
     One answer for every holding and all four periods, optionally scoped to one
     portfolio via `?account=`. Always Toman: see `services/changes.py`.
@@ -224,7 +224,7 @@ class HoldingChangesView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        return Response(holding_changes(request.user, _scope(request)))
+        return Response(holding_changes(request.user, _scope(request), explain=True))
 
 
 class AccountValuationView(APIView):
