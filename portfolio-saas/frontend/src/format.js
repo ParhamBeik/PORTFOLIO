@@ -61,6 +61,13 @@ const BASIS_MONEY = {
 export const money = (n, basis) =>
   bad(n) ? "—" : (BASIS_MONEY[basis] || BASIS_MONEY.nominal_toman)(Number(n));
 
+/**
+ * A price in the unit it was given in ("toman" or "rial"), with every decimal it
+ * has. An alert set at 1,234.5 must not be shown as 1,235.
+ */
+export const exactPrice = (n, unit) =>
+  bad(n) ? "—" : ltr(num(n, 4) + (unit === "rial" ? " ﷼" : "\u00a0T"));
+
 // Decimals that keep `significant` digits of a small number, never fewer than `min`.
 const fractionDigits = (v, significant, min) =>
   Math.min(20, Math.max(min, significant - 1 - Math.floor(Math.log10(Math.abs(v)))));
@@ -294,6 +301,7 @@ const SERVER_PATTERNS = [
   [/^Complete an opening baseline/, "Add what this portfolio holds to start measuring."],
   [/^external_id already exists\.$/, "This row's reference is already in your history."],
   [/^Unknown asset_key: (.+)\.$/, "Unknown asset code: {n}."],
+  [/^You have reached the limit of (\d+) alerts/, "You have reached the limit of {n} alerts. Delete one you no longer need."],
   [/^CSV headers must be exactly/, "The column headers do not match. Start from the template."],
   // "day(s)" read as unfinished; the count picks the word.
   [/^Performance available after (\d+) more day\(s\) of tracking\.$/, (n) =>

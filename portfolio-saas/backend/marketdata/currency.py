@@ -166,6 +166,19 @@ def holding_value_to_toman(asset, value):
     return amount
 
 
+def convert_quote(value, *, from_unit, to_unit):
+    """A unit price moved between "rial" and "toman", exactly.
+
+    For a number a person typed in one unit that has to be compared with a quote
+    in the other (`Asset.quote_unit`). An unknown unit raises: guessing is a
+    ten-fold error.
+    """
+    rial_per = {"rial": Decimal("1"), "toman": TSE_RIAL_PER_TOMAN}
+    if from_unit not in rial_per or to_unit not in rial_per:
+        raise ValueError(f"cannot convert a price from {from_unit!r} to {to_unit!r}")
+    return Decimal(value) * rial_per[from_unit] / rial_per[to_unit]
+
+
 def to_toman(symbol, price, unit="", *, usd_rate=None, usdt_rate=None):
     """Convert a provider quote to Tomans using declared units, never magnitude.
 
