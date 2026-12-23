@@ -213,7 +213,7 @@ def _five_minute_rows(symbol, day):
 
 
 def in_day_rows(symbol, day):
-    """The 5-minute rows, kept briefly: the busiest stored day takes over a second.
+    """The 5-minute rows, kept briefly: the busiest stored day takes about a second.
 
     The key carries the day's stored counts, which every trade write recomputes
     in the same transaction, so a re-fetched day is never served from before.
