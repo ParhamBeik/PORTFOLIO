@@ -15,6 +15,11 @@ problems=()
 
 # --- images: b = an ordinary release, m = one with a migration, x = one that cannot start
 overlay() { docker build -q -t "$1" - >/dev/null; }
+# The visitors ask far more often than one person may, so lift the rate limits.
+overlay test-backend:a <<'D'
+FROM test-backend:a
+ENV ANON_THROTTLE=100000/min LOGIN_THROTTLE=100000/min
+D
 overlay test-backend:b <<'D'
 FROM test-backend:a
 RUN echo b >/app/RELEASE

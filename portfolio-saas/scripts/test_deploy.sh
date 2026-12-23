@@ -101,7 +101,8 @@ run_deploy() {
     "$@" "${scratch}/scripts/deploy.sh" >"${scratch}/out" 2>"${scratch}/err"
 }
 fail() { echo "FAIL: $*" >&2; cat "${scratch}/err" "${scratch}/docker.log" >&2; exit 1; }
-line_of() { grep -n -- "$1" "${scratch}/docker.log" | head -1 | cut -d: -f1; }
+# Empty when the line is missing, so the caller can say which one.
+line_of() { { grep -n -- "$1" "${scratch}/docker.log" || true; } | head -1 | cut -d: -f1; }
 
 # A CI deploy: both images pulled from GHCR, nothing built on the box, the
 # workers stopped before migrate and started only after it.
@@ -119,7 +120,7 @@ run_deploy IMAGE_TAG=cur MOCK_PRESENT=ghcr.io/parhambeik/portfolio-backend:cur |
 grep -q '^pull ghcr.io/parhambeik/portfolio-backend:cur' "${scratch}/docker.log" && fail "preloaded backend pulled again"
 grep -qx 'pull ghcr.io/parhambeik/portfolio-frontend:cur' "${scratch}/docker.log" || fail "frontend not pulled next to a preloaded backend"
 grep -qx 'tag ghcr.io/parhambeik/portfolio-backend:cur portfolio-saas-backend:latest' "${scratch}/docker.log" || fail "preloaded backend not tagged"
-stop_at="$(line_of ' stop celery_beat')"; migrate_at="$(line_of ' run --rm migrate')"; up_at="$(line_of ' up -d --remove-orphans')"
+stop_at="$(line_of ' stop celery_beat')"; migrate_at="$(line_of ' run --rm migrate')"; up_at="$(line_of ' up -d --no-deps --remove-orphans')"
 [[ -n "${stop_at}" && -n "${migrate_at}" && -n "${up_at}" ]] || fail "stop, migrate or up missing"
 (( stop_at < migrate_at && migrate_at < up_at )) || fail "stop -> migrate -> up out of order"
 
@@ -172,7 +173,7 @@ grep -qx 'rm -f backend-new' "${scratch}/docker.log" || fail "unready backend le
 # A failed migration leaves the new stack unstarted and prunes nothing.
 : >"${scratch}/docker.log"
 run_deploy IMAGE_TAG=cur MOCK_MIGRATE_FAIL=1 && fail "failed migration was accepted"
-grep -q ' up -d --remove-orphans' "${scratch}/docker.log" && fail "new stack started after a failed migration"
+grep -q ' up -d --no-deps --remove-orphans' "${scratch}/docker.log" && fail "new stack started after a failed migration"
 grep -q '^rmi ' "${scratch}/docker.log" && fail "pruned after a failed migration"
 
 # MinIO's image is gone from the public registries. A server without it restores
