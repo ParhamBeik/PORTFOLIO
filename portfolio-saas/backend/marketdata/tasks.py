@@ -414,19 +414,28 @@ def queue_codal_extractions():
         Q(s3_key="") & tried_within(settings.CODAL_ERROR_PAGE_RETRY_SECONDS)
         | ~Q(s3_key="") & tried_within(settings.CODAL_NOTICE_REFETCH_RETRY_SECONDS)
     )
-    if refetch_budget_left() <= 0:
-        wait |= Q(error_code=REFETCH_PACED)
-    waiting = CodalArtifact.objects.filter(
-        wait, fetch_status=CodalArtifact.FetchStatus.BLOCKED_NETWORK,
-    ).values("report__announcement_id")
-    ids = [] if origin_down else list(
-        CodalAnnouncement.objects.filter(has_artifact)
-        .filter(Q(report__isnull=True) | retryable)
-        .exclude(pk__in=waiting)
-        .exclude(pk__in=pending_ids)
-        .order_by("-date_publish", "-time_publish")
-        .values_list("id", flat=True)[:limit]
+    blocked = CodalArtifact.objects.filter(
+        fetch_status=CodalArtifact.FetchStatus.BLOCKED_NETWORK,
     )
+    waiting = blocked.filter(wait).values("report__announcement_id")
+    paced = blocked.filter(error_code=REFETCH_PACED).values("report__announcement_id")
+    ids = []
+    if not origin_down:
+        due = (
+            CodalAnnouncement.objects.filter(has_artifact)
+            .filter(Q(report__isnull=True) | retryable)
+            .exclude(pk__in=waiting)
+            .exclude(pk__in=pending_ids)
+            .order_by("-date_publish", "-time_publish")
+            .values_list("id", flat=True)
+        )
+        ids = list(due.exclude(pk__in=paced)[:limit])
+        # Only as many paced filings as may still ask Codal this hour. A full batch
+        # re-read ~900 filings an hour from storage only to be told to wait.
+        # Queued ones have not taken their request yet, so they count against it.
+        turn = min(limit - len(ids), refetch_budget_left() - len(pending_ids))
+        if turn > 0:
+            ids += due.filter(pk__in=paced)[:turn]
     if len(ids) < limit:
         ids += _stale_parser_codal_ids(
             limit - len(ids), exclude=set(ids) | pending_ids, archived_only=origin_down,
