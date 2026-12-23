@@ -18,6 +18,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from ..models import Account, Holding, LedgerEntry
 from ..services import value_account, value_user
+from ..services.changes import last_session_comparison
 from ..services.classification import classify_from_market_instrument
 from ..services.deflator import normalize_basis
 from ..services.diagnostics import portfolio_diagnostics
@@ -35,9 +36,12 @@ from ..services.optimization import (
     optimize,
 )
 from ..services.returns import daily_returns_matrix
+from ..services.valuation import MAX_FORWARD_FILL_SESSIONS
 from accounts.permissions import IsRoleAdmin
 from ._common import _int_param, _scope, concurrency_cap
 from django.core.cache import cache as _cache
+from marketdata.calendars import session_calendar, sessions_between
+from marketdata.jalali import from_gregorian
 from marketdata.models import (
     AssetMetricSnapshot,
     MarketInstrument,
@@ -1049,11 +1053,15 @@ class BenchmarkSeriesView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    # Asset keys standing in for "what else could I have held". The Emami coin,
-    # not the 18k gram: it is the gold an Iranian household actually buys and
-    # the one quoted on every evening's news, so it is the yardstick people
-    # already measure themselves against.
-    BENCHMARKS = (("emami_coin", "Emami coin"), ("usd_cash", "US dollar"))
+    # Asset keys standing in for "what else could I have held". The Emami coin
+    # beside the 18k gram, because they are two answers: the coin is the gold an
+    # Iranian household buys and carries a premium, the gram is the metal.
+    BENCHMARKS = (
+        ("gold_18k_gram", "18k gold"),
+        ("emami_coin", "Emami coin"),
+        ("usd_cash", "US dollar"),
+        ("euro_cash", "Euro"),
+    )
 
     # The market itself. Kept separate from BENCHMARKS because it is not an
     # asset key -- it has no row in the returns matrix and is loaded from
@@ -1062,12 +1070,71 @@ class BenchmarkSeriesView(APIView):
     # computed and then silently never drawn.
     INDEX_BENCHMARK = ("tse_index", "TSE index (TEDPIX)")
 
+    @staticmethod
+    def _partial(line, market):
+        """Why a line may not be compared over this window, or None.
+
+        Every line starts at 100, so one that begins a month late, or stopped a
+        month ago, would show a shorter period's growth as if it were the
+        window's and beat or lose to the others for no reason. Counted in the
+        line's own sessions: Nowruz is five calendar days and no missing data.
+        """
+        seen = line.dropna().index
+        if not len(seen):
+            return "its history starts after this window does"
+        first, last = (from_gregorian(line.index[i].date()) for i in (0, -1))
+        begins, ends = (from_gregorian(seen[i].date()) for i in (0, -1))
+        calendar = session_calendar(market, start=first, end=last)
+        if sessions_between(first, begins, calendar=calendar) > MAX_FORWARD_FILL_SESSIONS:
+            return "its history starts after this window does"
+        if sessions_between(ends, last, calendar=calendar) > MAX_FORWARD_FILL_SESSIONS:
+            return "its history ends before this window does"
+        return None
+
+    def _last_session(self, user, account):
+        """`window=1`: each market's last close against its price now."""
+        lines = last_session_comparison(user, account, [key for key, _l in self.BENCHMARKS])
+        names = {"portfolio": "Your portfolio", **dict(self.BENCHMARKS),
+                 self.INDEX_BENCHMARK[0]: self.INDEX_BENCHMARK[1]}
+        drawn = {key: row for key, row in lines.items() if row["change"] is not None}
+        have = "portfolio" in drawn
+        return {
+            "basis": "nominal_toman",
+            "basis_requested": "nominal_toman",
+            "window": 1,
+            "requested_window": 1,
+            "requested_window_days": 1,
+            "data_window": {
+                "start": min(row["since"] for row in drawn.values()),
+                "end": max(row["session"] for row in drawn.values()),
+                "observations": 2,
+            } if have else None,
+            "series": [
+                {"x": "last_close", **{key: 100.0 for key in drawn}},
+                {"x": "now", **{
+                    key: round(100.0 * (1 + row["change"]), 4) for key, row in drawn.items()
+                }},
+            ] if have else [],
+            # Not every market closed last on the same day; the client says which.
+            "sessions": {key: row["session"] for key, row in drawn.items()},
+            "labels": {key: names[key] for key in drawn},
+            # Holdings your own line had to leave out. Without them it is part
+            # of the portfolio, and the page must say so.
+            "missing": lines["portfolio"]["missing"],
+            "unavailable": [
+                {"key": key, "label": names[key], "reason": row["reason"]}
+                for key, row in lines.items() if row["change"] is None
+            ],
+        }
+
     def get(self, request):
         from portfolio.services.deflator import CpiUnavailable, normalize_basis
         from portfolio.services.diagnostics import _load_index_returns, _portfolio_returns
         from portfolio.services.returns import daily_returns_matrix
 
         account = _scope(request)
+        if request.query_params.get("window") == "1":
+            return Response(self._last_session(request.user, account))
         weights, _total, _valuation = _current_weights_and_total(request.user, account)
         if not weights:
             return Response({"detail": "No priced holdings to compare yet."}, status=400)
@@ -1088,20 +1155,25 @@ class BenchmarkSeriesView(APIView):
             return Response({"detail": str(exc)}, status=400)
 
         held = frozenset(weights)
-        wanted = [key for key, _label in self.BENCHMARKS]
+        wanted = frozenset(key for key, _label in self.BENCHMARKS)
+        # A yardstick is not an optimizer candidate: 30 days hold ~21 sessions,
+        # under the 30-return bar a candidate must clear, so the coin and the
+        # dollar vanished from the one-month chart of anyone holding a share.
+        # `_partial` keeps the parts of that bar that apply to a line.
+        loaded = held | wanted
         basis_requested = basis
         try:
             returns, _excluded = daily_returns_matrix(
-                history_days=window, universe=sorted(held.union(wanted)),
-                basis=basis, held_keys=held,
+                history_days=window, universe=sorted(loaded),
+                basis=basis, held_keys=loaded,
             )
         except CpiUnavailable:
             if basis == "nominal_toman":
                 raise
             basis = "nominal_toman"
             returns, _excluded = daily_returns_matrix(
-                history_days=window, universe=sorted(held.union(wanted)),
-                basis=basis, held_keys=held,
+                history_days=window, universe=sorted(loaded),
+                basis=basis, held_keys=loaded,
             )
 
         port = _portfolio_returns(returns, weights)
@@ -1116,19 +1188,27 @@ class BenchmarkSeriesView(APIView):
             })
 
         def indexed(series):
-            """Cumulative growth from 100. NaN-safe: a benchmark that starts
-            later joins the chart at its own first observation rather than
-            dragging the whole series to null."""
+            """Cumulative growth from 100."""
             return (100.0 * (1.0 + series.fillna(0.0)).cumprod()).round(4)
 
         columns = {"portfolio": indexed(port)}
         unavailable = []
+        flagged = {
+            row["key"] for row in returns.attrs.get("warnings", [])
+            if row["reason"] in ("integrity_gate_failed", "low_coverage")
+        } - held
         for key, label in self.BENCHMARKS:
-            if key in returns.columns:
-                columns[key] = indexed(returns[key].reindex(port.index))
+            line = returns[key].reindex(port.index) if key in returns.columns else None
+            if line is None:
+                reason = "no overlapping history in this window"
+            elif key in flagged:
+                reason = "its price history has gaps"
             else:
-                unavailable.append({"key": key, "label": label,
-                                    "reason": "no overlapping history in this window"})
+                reason = self._partial(line, "gold_currency")
+            if reason:
+                unavailable.append({"key": key, "label": label, "reason": reason})
+            else:
+                columns[key] = indexed(line)
         # The TSE index, now that there is one to draw.
         #
         # This used to be hard-coded unavailable, and correctly so: BrsApi sells
@@ -1140,7 +1220,10 @@ class BenchmarkSeriesView(APIView):
         # line on this chart and the beta on the risk card can never disagree
         # about what the benchmark was.
         index_returns = _load_index_returns(port.index)
-        if index_returns is not None and index_returns.notna().sum() >= 2:
+        if (
+            index_returns is not None and index_returns.notna().sum() >= 2
+            and not self._partial(index_returns.reindex(port.index), "tse")
+        ):
             columns[self.INDEX_BENCHMARK[0]] = indexed(index_returns.reindex(port.index))
         else:
             unavailable.append({

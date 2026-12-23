@@ -116,15 +116,23 @@ def _scope(request):
 
 
 def _with_usd(valuation: dict) -> dict:
-    """Attach a USD equivalent of the total using the USD price in Tomans.
+    """Attach the total in dollars and euros, at today's price of each in Tomans.
 
-    Omitted entirely when there is no USD rate (M3): a real 0 would be
+    A key is omitted when there is no rate for it (M3): a real 0 would be
     indistinguishable from 'we know the rate and it is zero'.
+
+    `totals` repeats the three as plain money and `_rescale` never touches it:
+    under a dollar basis `total` stops being Toman, and the bar that is always on
+    screen needs all three whatever the basis is. There a missing rate is None.
     """
     prices = valuation.get("prices", {})
-    usd_rate = Decimal(prices.get("usd_cash", 0) or 0)
-    if usd_rate:
-        valuation["total_usd"] = valuation["total"] / usd_rate
+    totals = {"toman": valuation["total"]}
+    for name, key in (("usd", "usd_cash"), ("eur", "euro_cash")):
+        rate = Decimal(prices.get(key, 0) or 0)
+        totals[name] = valuation["total"] / rate if rate > 0 else None
+        if totals[name] is not None:
+            valuation[f"total_{name}"] = totals[name]
+    valuation["totals"] = totals
     return valuation
 
 
