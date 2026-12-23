@@ -77,12 +77,15 @@ def test_a_day_the_download_left_out_is_filled_from_what_we_hold():
     assert [c["close"] for c in candles["candle_daily_adjusted"]] == [1000, 1060]
 
 
-def test_a_day_nobody_holds_is_reported_and_not_applied(caplog):
+def test_a_day_nobody_holds_is_reported_and_not_applied():
     rows = [exchange_row(20261206, 1000, 1000, 1000), exchange_row(20261208, 1060, 1060, 1050)]
-    candles = tsetmc_direct.build_adjusted_candles(
-        rows, symbol="نمونه", find_hidden=lambda days: [("1405-09-15", "1405-09-17")])
+    # The marketdata logger does not propagate, so caplog never sees its lines.
+    with patch.object(tsetmc_direct.logger, "warning") as warning:
+        candles = tsetmc_direct.build_adjusted_candles(
+            rows, symbol="نمونه", find_hidden=lambda days: [("1405-09-15", "1405-09-17")])
     assert [c["close"] for c in candles["candle_daily_adjusted"]] == [1000, 1060]
-    assert "نمونه" in caplog.text and "1405-09-17" in caplog.text
+    warning.assert_called_once()
+    assert warning.call_args.args[1:] == ("نمونه", "1405-09-15", "1405-09-17")
 
 
 def test_the_nominal_reference_of_a_new_listing_is_not_an_adjustment():
