@@ -11,6 +11,7 @@
 // deletion). A destructive action inside a menu that closes when you click
 // past it is a destructive action waiting to be half-completed.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { translate, useT, useLang } from "../i18n.js";
 import {
   changePassword,
@@ -378,7 +379,7 @@ export default function AccountMenu({
       if (e.key === "Escape" && !modal) setOpen(false);
     };
     const onDown = (e) => {
-      if (wrap.current && !wrap.current.contains(e.target)) setOpen(false);
+      if (!modal && wrap.current && !wrap.current.contains(e.target)) setOpen(false);
     };
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
@@ -571,18 +572,25 @@ export default function AccountMenu({
         </div>
       )}
 
-      {modal === "password" && (
-        <ChangePasswordModal onClose={() => setModal(null)} onDone={setNotice} />
-      )}
-      {modal === "phone" && (
-        <PhoneModal
-          user={user}
-          onClose={() => setModal(null)}
-          onDone={(updated, message) => { onUserChange?.(updated); setNotice(message); }}
-        />
-      )}
-      {modal === "delete" && (
-        <DeleteAccountModal user={user} onClose={() => setModal(null)} onDeleted={onLogout} />
+      {/* On <body>, not here: the header's blur makes it the box every fixed
+          child is laid out in, which cut these dialogs down to the header. */}
+      {modal && createPortal(
+        <>
+          {modal === "password" && (
+            <ChangePasswordModal onClose={() => setModal(null)} onDone={setNotice} />
+          )}
+          {modal === "phone" && (
+            <PhoneModal
+              user={user}
+              onClose={() => setModal(null)}
+              onDone={(updated, message) => { onUserChange?.(updated); setNotice(message); }}
+            />
+          )}
+          {modal === "delete" && (
+            <DeleteAccountModal user={user} onClose={() => setModal(null)} onDeleted={onLogout} />
+          )}
+        </>,
+        document.body
       )}
     </div>
   );

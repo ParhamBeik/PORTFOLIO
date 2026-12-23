@@ -174,6 +174,25 @@ for (const width of [390, 1280]) {
   });
 }
 
+// The header's blur boxes in anything fixed inside it: these dialogs opened cut
+// down to the header's own height, with their buttons out of reach.
+for (const width of [393, 1280]) {
+  test(`dialogs from the account menu open whole at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await fixtureApi(page);
+    await page.goto("/");
+    if (width < 768) await page.getByTestId("nav-toggle").click();
+    await page.getByTestId(width < 768 ? "user-email-mobile" : "user-email").click();
+    for (const name of ["password", "delete"]) {
+      await page.getByTestId(name === "password" ? "account-change-password" : "account-delete").click();
+      await expect(page.getByTestId(`account-${name}-modal`)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId(`account-${name}-submit`)).toBeInViewport({ ratio: 1 });
+      await page.getByTestId(`account-${name}-modal-close`).click();
+      await expect(page.getByTestId("account-menu")).toBeVisible();
+    }
+  });
+}
+
 test("the Persian UI leaves no English on Home or in the add dialog", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 860 });
   await fixtureApi(page, { lang: "fa" });
