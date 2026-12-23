@@ -26,30 +26,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        blas: ["", "1"]
+        code: [this, before]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v4
         with: {name: images}
       - run: |
           zstd -dc images.zst | docker load -q
-          [ -z "${{ matrix.blas }}" ] || printf 'FROM test-backend:a\nENV OPENBLAS_NUM_THREADS=1\n' | docker build -q -t test-backend:a -
+          if [ "${{ matrix.code }}" = before ]; then
+            git fetch -q --depth 1 origin batch/portfolio-2 && git checkout FETCH_HEAD -- portfolio-saas/backend && rm portfolio-saas/backend/gunicorn.conf.py
+            docker build -q -t test-backend:a portfolio-saas/backend
+          fi
           sed -i '/^watch "/d; /^serving backend/d' portfolio-saas/scripts/test_release_gap.sh
           bash portfolio-saas/scripts/test_release_gap.sh >/tmp/up.log 2>&1 || { tail -50 /tmp/up.log; exit 1; }
       - run: bash portfolio-saas/scripts/test_fork_safety.sh
-  replacement:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        try: [1, 2, 3, 4, 5, 6, 7, 8]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
-        with: {name: images}
-      - run: |
-          zstd -dc images.zst | docker load -q
-          git apply .github/limit100.patch
-          bash portfolio-saas/scripts/test_release_gap.sh
