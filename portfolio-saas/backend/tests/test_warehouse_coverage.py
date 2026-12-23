@@ -473,6 +473,7 @@ def test_symbol_matching_never_uses_substrings():
 
 
 def test_risk_parity_reports_equal_weight_fallback(monkeypatch):
+    import cvxpy
     import numpy as np
     import pandas as pd
 
@@ -484,7 +485,7 @@ def test_risk_parity_reports_equal_weight_fallback(monkeypatch):
     covariance = pd.DataFrame(np.eye(3), index=returns.columns, columns=returns.columns)
     degraded = []
     monkeypatch.setattr(
-        optimization.cp.Problem,
+        cvxpy.Problem,
         "solve",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("forced")),
     )
