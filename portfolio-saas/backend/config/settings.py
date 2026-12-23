@@ -339,9 +339,10 @@ LOGIN_LOCK_FAILURES = int(os.getenv("LOGIN_LOCK_FAILURES", "10"))
 LOGIN_LOCK_SECONDS = int(os.getenv("LOGIN_LOCK_SECONDS", "900"))
 
 # Per-member caps for public sign-up, so one account cannot fill a shared disk
-# or a shared worker. `User.limit_multiplier` scales all three for one member.
+# or a shared worker. `User.limit_multiplier` scales all of them for one member.
 MAX_ACCOUNTS_PER_USER = int(os.getenv("MAX_ACCOUNTS_PER_USER", "5"))
 MAX_HOLDINGS_PER_USER = int(os.getenv("MAX_HOLDINGS_PER_USER", "300"))
+MAX_ALERTS_PER_USER = int(os.getenv("MAX_ALERTS_PER_USER", "50"))
 MAX_IMPORTS_PER_USER_PER_DAY = int(os.getenv("MAX_IMPORTS_PER_USER_PER_DAY", "20"))
 
 # Mail. `.env.production.example` has named these for some time; Django does

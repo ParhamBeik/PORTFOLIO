@@ -48,7 +48,7 @@ portfolio-saas/
 │   │   ├── models.py           Asset, Account, Holding, Price, Snapshot, LedgerEntry
 │   │   ├── services/           valuation, ledger, performance, returns, diagnostics,
 │   │   │                       optimization, comparison, insights, timeline, …
-│   │   ├── views/              catalog · ledger · valuation · analytics · admin_ops
+│   │   ├── views/              catalog · ledger · valuation · alerts · analytics · admin_ops
 │   │   │                       (+ _common for what two or more of them share)
 │   │   ├── live/               price loop: fetcher, extractor, redis_client
 │   │   └── tasks.py            Celery heartbeat + pruning + snapshot jobs
