@@ -237,6 +237,11 @@ REST_FRAMEWORK = {
         # room full of guests can be accommodated without a deploy.
         "login": os.getenv("LOGIN_THROTTLE", "20/min"),
         "register": os.getenv("REGISTER_THROTTLE", "5/hour"),
+        # Phone codes, per IP: asking for one costs money, trying one is a guess.
+        # Roomy because Iranian mobile carriers put many people behind one
+        # address; the per-number limits below do the tight work.
+        "phone_code": os.getenv("PHONE_CODE_THROTTLE", "20/hour"),
+        "phone_check": os.getenv("PHONE_CHECK_THROTTLE", "60/hour"),
         # Opening the example portfolio, per IP. What a demo session then reads
         # is counted on the ordinary "user" bucket, and every demo visitor is the
         # same user, so all of them together get one member's share of the server.
@@ -308,6 +313,17 @@ REGISTRATION_OPEN = os.getenv("REGISTRATION_OPEN", "1") == "1"
 # the market feed to people without an account is confirmed. How to turn it on:
 # README, "Example portfolio".
 DEMO_ENABLED = os.getenv("DEMO_ENABLED", "0") == "1"
+# Sign-in with a phone code (`accounts/phone.py`). Hidden unless it is switched on
+# AND the sender is fully configured. README, "Phone sign-in", has the steps.
+PHONE_SIGN_IN_ENABLED = os.getenv("PHONE_SIGN_IN_ENABLED", "0") == "1"
+SMS_SENDER = os.getenv("SMS_SENDER", "")  # "kavenegar", or "pretend" outside production
+SMS_PRETEND_FILE = os.getenv("SMS_PRETEND_FILE", "")
+KAVENEGAR_API_KEY = os.getenv("KAVENEGAR_API_KEY", "")
+KAVENEGAR_TEMPLATE = os.getenv("KAVENEGAR_TEMPLATE", "")
+# Codes per number, and for the whole site because each message is paid for.
+PHONE_CODES_PER_HOUR = int(os.getenv("PHONE_CODES_PER_HOUR", "5"))
+PHONE_CODES_PER_DAY = int(os.getenv("PHONE_CODES_PER_DAY", "10"))
+PHONE_CODES_SITE_PER_DAY = int(os.getenv("PHONE_CODES_SITE_PER_DAY", "300"))
 # Shown on the terms and privacy pages. Kept in the environment, not the code,
 # because it is a real person's mailbox until the service has its own domain.
 CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "")
