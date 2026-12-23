@@ -191,6 +191,7 @@ def test_unadjusted_day_in_a_wrong_unit_is_left_out(client):
 
 
 def test_block_board_has_no_adjusted_prices(client, repaired):
+    _share()  # a board counts as one only beside its main line
     _share("کاما2")
     _day("1405-08-02", 10, 10, 10, 10, symbol="کاما2", timeframe=ADJUSTED)
     assert client.get(URL.format("کاما2"), {"series": "adjusted"}).status_code == 400
