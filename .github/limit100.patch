@@ -1,0 +1,60 @@
+diff --git a/portfolio-saas/scripts/test_release_gap.sh b/portfolio-saas/scripts/test_release_gap.sh
+index 68be876..e6fedf4 100644
+--- a/portfolio-saas/scripts/test_release_gap.sh
++++ b/portfolio-saas/scripts/test_release_gap.sh
+@@ -20,6 +20,10 @@ overlay test-backend:a <<'D'
+ FROM test-backend:a
+ ENV ANON_THROTTLE=100000/min USER_THROTTLE=100000/min LOGIN_THROTTLE=100000/min
+ D
++overlay test-backend:a <<'D'
++FROM test-backend:a
++CMD ["gunicorn", "config.asgi:application", "-k", "uvicorn.workers.UvicornWorker", "--bind", "0.0.0.0:8000", "--workers", "3", "--max-requests", "100", "--max-requests-jitter", "30", "--timeout", "120", "--graceful-timeout", "30"]
++D
+ overlay test-backend:b <<'D'
+ FROM test-backend:a
+ RUN echo b >/app/RELEASE
+@@ -185,17 +189,31 @@ Price.objects.create(asset=Asset.objects.first(), price_iranian=1)"'
+ release a a
+ echo "::endgroup::"
+ 
+-watch "Ordinary release" quiet b b
+-serving backend b "Ordinary release"; serving frontend b "Ordinary release"
+-watch "Release that cannot start" quiet x b 1
+-serving backend b "Release that cannot start"
+-watch "Roll back" quiet a a
+-serving backend a "Roll back"; serving frontend a "Roll back"
+-watch "Release with a database change" pause m a
+-serving backend m "Release with a database change"
+ 
+-if ((${#problems[@]})); then
+-  printf '::error::%s\n' "${problems[@]}"
+-  exit 1
+-fi
+-echo "release test passed"
++site="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$("${compose[@]}" ps -q frontend)" | cut -d' ' -f1)"
++cat >"${work}/ask.py" <<'PY'
++import collections, http.client, sys, threading, datetime
++H = {"Host": "portfolio.test", "X-Forwarded-Proto": "https", "Content-Type": "application/json"}
++seen = collections.Counter()
++def visit(method, path, body):
++    for _ in range(625):
++        try:
++            c = http.client.HTTPConnection(sys.argv[1], 80, timeout=20)
++            c.request(method, path, body, H)
++            r = c.getresponse(); r.read(); c.close(); code = r.status
++        except Exception as e:
++            code = type(e).__name__
++        seen[method, code] += 1
++        if not isinstance(code, int) or code >= 500:
++            print(f"{datetime.datetime.utcnow():%H:%M:%S.%f} {method} {code}", flush=True)
++ts = [threading.Thread(target=visit, args=a) for a in [("GET", "/api/health/", None), ("POST", "/api/auth/mobile/refresh/", b"{}")] * 4]
++[t.start() for t in ts]; [t.join() for t in ts]
++for k, v in sorted(seen.items(), key=str): print("RESULT", *k, v)
++PY
++since="$(date +%s)"; date -u
++/usr/bin/python3 "${work}/ask.py" "${site}"
++date -u; sleep 3
++b="$("${compose[@]}" ps -q backend)"; f="$("${compose[@]}" ps -q frontend)"
++echo "RESULT workers replaced: $(docker logs --since "${since}" "$b" 2>&1 | grep -c 'Maximum request limit')"
++docker logs -t --since "${since}" "$b" 2>&1 | { grep -E 'Maximum request|Finished server|Booting|rror' || true; } | sed 's/^/BACKEND /'
++docker logs -t --since "${since}" "$f" 2>&1 | { grep -E '\[(error|crit|alert)\]' || true; } | sed 's/^/NGINX /'

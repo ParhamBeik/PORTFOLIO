@@ -1,0 +1,55 @@
+# Throwaway: is preloading safe, and how many requests does a worker replacement lose. Never merged.
+name: Proof fork safety
+on:
+  push:
+    branches: ["proof/fork-safety"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - working-directory: portfolio-saas
+        run: |
+          docker build -q -t test-backend:a backend &
+          docker build -q -t test-frontend:a -f frontend/Dockerfile.prod frontend
+          wait $!
+          docker save test-backend:a test-frontend:a | zstd -T0 -3 >images.zst
+      - uses: actions/upload-artifact@v4
+        with: {name: images, path: portfolio-saas/images.zst, retention-days: 1, compression-level: 0}
+  safety:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        blas: ["", "1"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: {name: images}
+      - run: |
+          zstd -dc images.zst | docker load -q
+          [ -z "${{ matrix.blas }}" ] || printf 'FROM test-backend:a\nENV OPENBLAS_NUM_THREADS=1\n' | docker build -q -t test-backend:a -
+          sed -i '/^watch "/d; /^serving backend/d' portfolio-saas/scripts/test_release_gap.sh
+          bash portfolio-saas/scripts/test_release_gap.sh >/tmp/up.log 2>&1 || { tail -50 /tmp/up.log; exit 1; }
+      - run: bash portfolio-saas/scripts/test_fork_safety.sh
+  replacement:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        try: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with: {name: images}
+      - run: |
+          zstd -dc images.zst | docker load -q
+          git apply .github/limit100.patch
+          bash portfolio-saas/scripts/test_release_gap.sh
