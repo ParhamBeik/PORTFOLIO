@@ -99,18 +99,59 @@ release() {
   echo "$1$2" >"${work}/.release"
 }
 
+name_of() { docker inspect -f '{{.Name}}' "$1" | tr -d /; }
+# Failed requests, proxy errors, nginx reloads and backend worker exits, by time.
+timeline() {
+  echo "::group::What happened when (UTC): $1"
+  /usr/bin/python3 - "${work}/logs" "${work}/probe.json" <<'P' | sort >"${work}/timeline"
+import json, pathlib, re, sys
+for visitor in json.load(open(sys.argv[2])).values():
+    for failure in visitor["failed_at"]:
+        print(failure[:12], "VISITOR", failure[16:])
+wanted = re.compile(r"\[(?:error|crit|alert|emerg)\]|SIGHUP|Maximum request limit|Finished server process|Booting worker")
+for log in pathlib.Path(sys.argv[1]).iterdir():
+    for line in log.read_text(errors="replace").splitlines():
+        when, _, text = line.partition(" ")
+        if log.name == "edge":
+            try:
+                entry = json.loads(text)
+            except ValueError:
+                continue
+            if entry.get("level") != "error":
+                continue
+            request = entry.get("request", {})
+            text = f"{request.get('method')} {request.get('uri')} {entry.get('status')} {entry.get('msg')}"
+        elif not wanted.search(text):
+            continue
+        print(when[11:23], log.name, text)
+P
+  head -300 "${work}/timeline"
+  echo "::endgroup::"
+}
+
 # watch <title> <quiet|pause> <backend> <frontend> [expected exit, default 0]
 watch() {
-  local title="$1" kind="$2" want="${5:-0}" rc=0 log="${work}/release.log" probe bad
+  local title="$1" kind="$2" want="${5:-0}" rc=0 log="${work}/release.log" probe bad followers=() id
   echo "::group::${title}"
+  # The release removes these containers, and their logs with them.
+  rm -rf "${work}/logs"; mkdir "${work}/logs"
+  for id in $("${compose[@]}" ps -q backend frontend) edge; do
+    docker logs -t -f --tail 0 "${id}" >"${work}/logs/$(name_of "${id}")" 2>&1 &
+    followers+=("$!")
+  done
   /usr/bin/python3 "${source_dir}/scripts/release_probe.py" "https://${domain}" "${work}/probe.json" &
   probe=$!
   sleep 3
   release "$3" "$4" >"${log}" 2>&1 || rc=$?
   sleep 3
   kill "${probe}"; wait "${probe}" || true
+  kill "${followers[@]}" 2>/dev/null || true
+  for id in $("${compose[@]}" ps -q backend frontend); do
+    [[ -e "${work}/logs/$(name_of "${id}")" ]] || docker logs -t "${id}" >"${work}/logs/$(name_of "${id}")" 2>&1
+  done
   cat "${log}"
   echo "::endgroup::"
+  timeline "${title}"
   /usr/bin/python3 - "${title}" "${work}/probe.json" <<'P' | tee -a "${summary}"
 import json, sys
 print(f"\n**{sys.argv[1]}**\n\n| Visitor | Requests | Failed | Longest time without an answer | Slowest answer |\n| --- | --- | --- | --- | --- |")
