@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from django.core.management.base import BaseCommand
 
 from marketdata import jalali
-from marketdata.adjustment import REFERENCE_RELIABLE_FROM, adjustment_factors
+from marketdata.adjustment import REFERENCE_RELIABLE_FROM, adjustment_factors, stored_days
 from marketdata.integrity import is_secondary_line
 from marketdata.models import (
     DailyStockHistory,
@@ -138,15 +138,16 @@ class Command(BaseCommand):
 
     def _moves(self, symbol, theirs):
         """Day-to-day ratio of our adjusted candles beside the exchange's own."""
-        factors = adjustment_factors(
-            (day, r["pClosing"], r["priceYesterday"]) for day, r in theirs.items()
-        )
+        # Days their answer left out come from us, or the gap reads as an event.
+        days = {day: (close, reference) for day, close, reference in stored_days(symbol)}
+        days.update({day: (r["pClosing"], r["priceYesterday"]) for day, r in theirs.items()})
+        factors = adjustment_factors((day, *prices) for day, prices in days.items())
         closes = [
             (day[:10], float(close))
             for day, close in MarketCandle.objects.filter(
                 symbol=symbol, timeframe=MarketCandle.ADJUSTED, close_price__gt=0,
             ).order_by("date_time").values_list("date_time", "close_price")
-            if day >= REFERENCE_RELIABLE_FROM and day[:10] in factors
+            if day >= REFERENCE_RELIABLE_FROM and day[:10] in theirs
         ]
         for (before, first), (after, second) in zip(closes, closes[1:]):
             start = theirs[before]["pDrCotVal"] * factors[before]

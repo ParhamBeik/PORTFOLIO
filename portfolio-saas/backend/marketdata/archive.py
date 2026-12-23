@@ -500,7 +500,9 @@ def _fetch_and_ingest(state):
             from .sources import tsetmc_direct
 
             payload = tsetmc_direct.build_adjusted_candles(
-                _tsetmc_daily_rows(ins_code), secondary_line=is_secondary_line(symbol),
+                _tsetmc_daily_rows(ins_code),
+                known_days=adjustment.stored_days(symbol),
+                secondary_line=is_secondary_line(symbol),
             )
         else:
             if endpoint in _FULL_HISTORY:
@@ -510,7 +512,10 @@ def _fetch_and_ingest(state):
         if settings.ADJUSTED_CANDLE_REBASE:
             # A new dividend or raise moves every older row, not only the days
             # this fetch added; see `adjustment`.
-            adjustment.rebase(adjustment.stale_candles(symbol))
+            try:
+                adjustment.rebase(adjustment.stale_candles(symbol))
+            except adjustment.IncompleteHistory as exc:
+                logger.warning("Adjusted candles of %s not re-based: %s", symbol, exc)
         expected = _candle_dates(payload)
         stored = set(MarketCandle.objects.filter(
             symbol=symbol, timeframe="1d_adj", date_time__in=expected

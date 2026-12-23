@@ -28,6 +28,10 @@ REFERENCE_RELIABLE_FROM = "1395-01-01"
 FIELDS = ("open_price", "high_price", "low_price", "close_price", "volume")
 
 
+class IncompleteHistory(Exception):
+    """The raw history cannot yet say where this symbol's adjustments fall."""
+
+
 def adjustment_factors(days) -> dict:
     """`{day: factor}` from `(day, official_close, reference_price)` rows.
 
@@ -45,10 +49,39 @@ def adjustment_factors(days) -> dict:
     return factors
 
 
+def stored_days(symbol) -> list:
+    """`[(day, official close, reference)]` we already hold, to fill a download.
+
+    The exchange's history is not complete on every call: on 2026-12-23 it left
+    out 1402-01-07, sent hours earlier, and a 3% market move became an event.
+    """
+    return list(DailyStockHistory.objects.filter(symbol=symbol).values_list("date", "pc", "py"))
+
+
+def _hidden_step(history):
+    """First `(before, after)` pair whose reference step spans a missing session.
+
+    With a session missing, an ordinary move on the lost day and a real dividend
+    look the same, and guessing would rescale every older row.
+    """
+    days = sorted(day for day, row in history.items() if row[4] and row[4] > 0)
+    for before, after in zip(days, days[1:]):
+        close, reference = float(history[before][4]), float(history[after][5] or 0)
+        if after < REFERENCE_RELIABLE_FROM or reference <= 0:
+            continue
+        if abs(reference / close - 1) <= 0.001:
+            continue
+        if MarketCandle.objects.filter(
+            timeframe=MarketCandle.UNADJUSTED, date_time__gt=before, date_time__lt=after,
+        ).exists():
+            return before, after
+    return None
+
+
 def _differs(stored, wanted) -> bool:
     # The old provider rounded adjusted prices to whole rials.
     stored = float(stored or 0)
-    return abs(stored - wanted) > max(1.0, wanted * 0.001)
+    return abs(stored - wanted) > max(0.51, wanted * 0.001)
 
 
 def stale_candles(symbol, timeframe=MarketCandle.ADJUSTED) -> list:
@@ -57,6 +90,7 @@ def stale_candles(symbol, timeframe=MarketCandle.ADJUSTED) -> list:
     Reads only stored rows: the raw daily history matched the exchange on
     240,534 of 240,545 last-trade prices. Block and odd-lot boards are left
     alone, because their reference price follows the main line, not their own.
+    Raises `IncompleteHistory` when the raw days cannot support an answer.
     """
     if is_secondary_line(symbol):
         return []
@@ -69,10 +103,14 @@ def stale_candles(symbol, timeframe=MarketCandle.ADJUSTED) -> list:
     candles = MarketCandle.objects.filter(symbol=symbol, timeframe=timeframe)
     if adjusted:
         newest = candles.aggregate(day=Max("date_time"))["day"]
-        if not history or (newest or "")[:10] > max(history):
+        if newest is None:
+            return []
+        if not history or newest[:10] > max(history):
             # The two lanes land separately. Without the newest day's reference
             # price we would put its neighbours back on the old base.
-            return []
+            raise IncompleteHistory(f"raw history ends before {newest[:10]}")
+        if hole := _hidden_step(history):
+            raise IncompleteHistory("a session is missing between {} and {}".format(*hole))
     factors = (
         adjustment_factors((day, row[4], row[5]) for day, row in history.items())
         if adjusted else {}
@@ -93,13 +131,14 @@ def stale_candles(symbol, timeframe=MarketCandle.ADJUSTED) -> list:
             # must not count as a move, or every run would scale them again.
             moved = _differs(candle.close_price, last)
             block = last / float(candle.close_price) if moved else 1.0
-        if not _differs(candle.close_price, last):
+        volume = row[6] or candle.volume
+        if not _differs(candle.close_price, last) and candle.volume == volume:
             continue
         opened, high, low = opened or last, high or last, low or last
         out.append((candle, {
             "open_price": opened, "high_price": max(high, opened, last),
             "low_price": min(low, opened, last), "close_price": last,
-            "volume": row[6] or candle.volume,
+            "volume": volume,
         }))
     if older and block not in (None, 1.0):
         for candle in older:

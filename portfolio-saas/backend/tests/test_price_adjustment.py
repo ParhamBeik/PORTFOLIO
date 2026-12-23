@@ -70,6 +70,13 @@ def test_an_untraded_day_carries_the_reference_forward():
     assert [c["close"] for c in candles] == [808, 820]
 
 
+def test_a_day_the_download_left_out_is_filled_from_what_we_hold():
+    rows = [exchange_row(20261206, 1000, 1000, 1000), exchange_row(20261208, 1060, 1060, 1050)]
+    held = [("1405-09-16", 1050, 1000)]
+    candles = tsetmc_direct.build_adjusted_candles(rows, known_days=held)
+    assert [c["close"] for c in candles["candle_daily_adjusted"]] == [1000, 1060]
+
+
 def test_a_block_line_keeps_raw_prices():
     candles = tsetmc_direct.build_adjusted_candles(DIVIDEND, secondary_line=True)
     assert [c["close"] for c in candles["candle_daily_adjusted"]] == [990, 1010, 808, 820]
@@ -109,7 +116,49 @@ def test_nothing_is_rebased_until_the_raw_history_has_the_newest_day():
     # The candle lane saw the dividend first; its rows are already right.
     store("نمونه", DIVIDEND, [792, 808, 808, 820])
     DailyStockHistory.objects.filter(symbol="نمونه", date__gte="1405-09-17").delete()
-    assert adjustment.stale_candles("نمونه") == []
+    with pytest.raises(adjustment.IncompleteHistory):
+        adjustment.stale_candles("نمونه")
+
+
+@pytest.mark.django_db
+def test_a_missing_raw_day_is_reported_and_never_read_as_an_adjustment():
+    # The lost day closed 1,050, so the next reference of 1,050 is no event.
+    rows = [exchange_row(20261206, 1000, 1000, 1000), exchange_row(20261208, 1060, 1060, 1050)]
+    store("نمونه", rows, [1000, 1060])
+    # Another share traded on the day between: the market was open.
+    MarketCandle.objects.create(
+        symbol="دیگر", timeframe="1d_unadj", date_time="1405-09-16", close_price=5)
+    out = StringIO()
+    call_command("rebuild_adjusted_candles", "--symbol", "نمونه", stdout=out)
+    assert "1405-09-15 and 1405-09-17" in out.getvalue()
+    assert "0 checked, 1 not checked" in out.getvalue()
+
+
+@pytest.mark.django_db
+def test_nightly_check_withdraws_a_spike_the_repair_removed_and_can_flag_it_again():
+    from marketdata.models import RejectedRecord
+    from marketdata.tasks import nightly_series_validation
+
+    split = [*DIVIDEND[:2], exchange_row(20261208, 101, 100, 100), exchange_row(20261209, 102, 101, 100)]
+    store("نمونه", split, [990, 1010, 101, 102])
+
+    def verdict():
+        nightly_series_validation(symbols=["نمونه"], gold_symbols=[])
+        return RejectedRecord.objects.get(endpoint="series:1d_adj", symbol="نمونه").disposition
+
+    assert verdict() == "quarantined"
+    changes = adjustment.stale_candles("نمونه")
+    adjustment.rebase(changes)
+    assert closes("نمونه") == [99, 101, 101, 102]
+    assert verdict() == "recovered"
+    MarketCandle.objects.filter(symbol="نمونه", date_time="1405-09-16").update(close_price=1010)
+    assert verdict() == "quarantined"
+
+
+def test_days_before_the_reference_is_reliable_are_not_invented():
+    rows = [exchange_row(20150401, 100, 100, 100), exchange_row(20150402, 50, 50, 100), DIVIDEND[3]]
+    assert len(tsetmc_direct.build_adjusted_candles(rows)["candle_daily_adjusted"]) == 1
+    assert len(tsetmc_direct.adapt_candles_unadjusted(rows)["candle_daily"]) == 3
 
 
 @pytest.mark.django_db

@@ -36,7 +36,7 @@ import logging
 from django.conf import settings
 
 from .. import jalali
-from ..adjustment import adjustment_factors
+from ..adjustment import REFERENCE_RELIABLE_FROM, adjustment_factors
 from .http import SourceResponseError, fetch, iran_egress_proxy
 
 logger = logging.getLogger(__name__)
@@ -346,18 +346,29 @@ def adapt_candles_unadjusted(daily_rows: list[dict]) -> dict:
     return {"candle_daily": _candles(daily_rows)}
 
 
-def build_adjusted_candles(daily_rows: list[dict], *, secondary_line=False) -> dict:
+def build_adjusted_candles(daily_rows: list[dict], *, known_days=(), secondary_line=False) -> dict:
     """Adjusted candles from the exchange's own reference prices.
 
     See `marketdata.adjustment` for the rule. Volume stays as traded: an
     adjustment rescales prices, not the shares that changed hands. A block or
     odd-lot board follows the main line's reference, so its prices stay raw.
+
+    Days before `REFERENCE_RELIABLE_FROM` are left out: the reference price misses
+    capital raises there, and no adjusted price is better than a false halving.
+    The raw days are stored either way. `known_days` are `adjustment.stored_days`,
+    used only for days this download left out.
     """
+    days = {day: (close, reference) for day, close, reference in known_days}
+    for rec in daily_rows or []:
+        if rec.get("pClosing") and (day := _deven_to_jalali(rec.get("dEven"))):
+            days[day] = (rec["pClosing"], rec.get("priceYesterday"))
     factors = {} if secondary_line else adjustment_factors(
-        (_deven_to_jalali(rec.get("dEven")), rec.get("pClosing"), rec.get("priceYesterday"))
-        for rec in daily_rows or []
+        (day, *prices) for day, prices in days.items()
     )
-    return {"candle_daily_adjusted": _candles(daily_rows, factors)}
+    candles = _candles(daily_rows, factors)
+    if not secondary_line:
+        candles = [row for row in candles if row["date"] >= REFERENCE_RELIABLE_FROM]
+    return {"candle_daily_adjusted": candles}
 
 
 def adapt_shareholders(rows: list[dict]) -> list[dict]:

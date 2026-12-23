@@ -11,7 +11,7 @@ import os
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from marketdata.adjustment import FIELDS, rebase, stale_candles
+from marketdata.adjustment import FIELDS, IncompleteHistory, rebase, stale_candles
 from marketdata.models import MarketCandle
 from portfolio.services.returns import bump_price_epoch
 
@@ -40,23 +40,37 @@ class Command(BaseCommand):
             MarketCandle.objects.order_by("symbol").values_list("symbol", flat=True).distinct()
         )
         rows = touched = 0
+        skipped = []
         for symbol in symbols:
-            changes = [
-                change
-                for timeframe in (MarketCandle.ADJUSTED, MarketCandle.UNADJUSTED)
-                for change in stale_candles(symbol, timeframe)
-            ]
-            if not changes:
+            try:
+                count = self._one(symbol, path if options["apply"] else None)
+            except IncompleteHistory as exc:
+                skipped.append(f"{symbol}: {exc}")
                 continue
-            if options["apply"]:
-                self._save(path, changes)
-                rebase(changes)
-            rows += len(changes)
-            touched += 1
+            rows += count
+            touched += bool(count)
             if options["symbol"]:
-                self.stdout.write(f"{symbol}: {len(changes)} row(s)")
+                self.stdout.write(f"{symbol}: {count} row(s)")
+        for reason in skipped:
+            self.stdout.write(f"not checked, {reason}")
         verb = "repaired" if options["apply"] else "would change (read-only run)"
-        self.stdout.write(f"{rows} row(s) of {touched} symbol(s) {verb}; {len(symbols)} checked.")
+        self.stdout.write(f"{rows} row(s) of {touched} symbol(s) {verb}; "
+            f"{len(symbols) - len(skipped)} checked, {len(skipped)} not checked.")
+
+    @transaction.atomic
+    def _one(self, symbol, backup):
+        if backup:
+            # Hold the rows, so an ingest cannot write between our read and write.
+            list(MarketCandle.objects.select_for_update().filter(symbol=symbol).values_list("pk"))
+        changes = [
+            change
+            for timeframe in (MarketCandle.ADJUSTED, MarketCandle.UNADJUSTED)
+            for change in stale_candles(symbol, timeframe)
+        ]
+        if backup and changes:
+            self._save(backup, changes)
+            rebase(changes)
+        return len(changes)
 
     def _save(self, path, changes):
         """Append the originals and force them to disk before anything changes."""
@@ -75,9 +89,16 @@ class Command(BaseCommand):
     def _restore(self, path):
         restored = 0
         with gzip.open(path, "rt", encoding="utf-8", newline="") as handle:
-            for row in csv.DictReader(handle):
+            for row in self._rows(handle):
                 restored += MarketCandle.objects.filter(
                     symbol=row["symbol"], timeframe=row["timeframe"], date_time=row["date_time"],
                 ).update(**{field: row[field] or None for field in FIELDS})
         bump_price_epoch()
         self.stdout.write(f"{restored} row(s) restored from {path}.")
+
+    def _rows(self, handle):
+        """A crash while saving leaves a cut-off tail, whose rows never changed."""
+        try:
+            yield from csv.DictReader(handle)
+        except EOFError:
+            self.stderr.write("Backup ends early; the complete part was used.")
