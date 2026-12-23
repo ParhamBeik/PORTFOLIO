@@ -10,8 +10,14 @@ import pytest
 from rest_framework.test import APIClient
 
 from marketdata.jalali import TEHRAN, from_gregorian
-from marketdata.models import GoldCurrencyHistory, MarketCandle, MarketIndexData
-from portfolio.models import Account, Asset, Holding, Price, Snapshot
+from marketdata.models import (
+    CodalAnnouncement,
+    CorporateAction,
+    GoldCurrencyHistory,
+    MarketCandle,
+    MarketIndexData,
+)
+from portfolio.models import Account, Alert, Asset, Holding, Price, Snapshot
 from portfolio.services.changes import TREND_POINTS
 
 WEDNESDAY = dt.date(2026, 12, 16)
@@ -321,7 +327,8 @@ def test_a_typed_price_and_a_property_have_no_change(at, catalog, account):
     assert effect_of(response, "swiss_gold_bar_1g") is None
     assert effect_of(response, "house_asset") is None
     # Unknown, not zero -- and not a gap in the data either.
-    assert response.data["totals"]["day"] == {"effect": None, "change": None, "missing": []}
+    assert response.data["totals"]["day"] == {
+        "effect": None, "change": None, "missing": [], "causes": []}
 
 
 def test_a_holding_without_a_price_is_named(at, catalog, account):
@@ -341,7 +348,8 @@ def test_an_empty_portfolio(at, catalog, account):
 
     assert response.status_code == 200
     assert response.data["holdings"] == []
-    assert response.data["totals"]["day"] == {"effect": None, "change": None, "missing": []}
+    assert response.data["totals"]["day"] == {
+        "effect": None, "change": None, "missing": [], "causes": []}
 
 
 def test_a_switched_off_holding_is_in_no_figure(at, catalog, account):
@@ -441,6 +449,96 @@ def test_the_number_of_queries_does_not_grow_with_the_holdings(
     for index in range(1, 9):
         add(index)
     assert count() == one
+
+
+# ------------------------------------------------------- why did it move today
+
+
+def filing(symbol, day, time="18:21:00", title="گزارش"):
+    return CodalAnnouncement.objects.create(
+        symbol=symbol, title=title, code=title, date_publish=from_gregorian(day),
+        time_publish=time, link="https://codal.ir/Reports/x")
+
+
+def test_the_causes_add_up_to_the_total_and_gold_is_measured_over_the_same_days(at, catalog, account):
+    now = at(WEDNESDAY)
+    before = days_back(WEDNESDAY - dt.timedelta(days=1), 60, TSE)
+    candles("کاما", before, lambda i, d: 1000)
+    for symbol in ("IR_COIN_EMAMI", "IR_GOLD_18K", "USD"):
+        closes(symbol, before, lambda i, d: 100_000)
+    hold(account, catalog["kama_stock"], 10_000)
+    hold(account, catalog["emami_coin"], 30)
+    hold(account, catalog["usd_cash"], 1)
+    tick(catalog["kama_stock"], 1100, now)
+    tick(catalog["emami_coin"], 95_000, now)
+    tick(catalog["gold_18k_gram"], 98_000, now)  # not held
+    tick(catalog["usd_cash"], 100_100, now)
+
+    data = get(account.user).data
+
+    day = data["totals"]["day"]
+    assert [(c["class"], c["effect"]) for c in day["causes"]] == [
+        ("Gold", -150_000), ("Stock", 100_000), ("Cash", 100)]
+    assert sum(c["effect"] for c in day["causes"]) == day["effect"]
+    assert day["causes"][0]["change"] == pytest.approx(-0.05)
+    assert day["causes"][0]["keys"] == ["emami_coin"]
+    # 3,000,000 before, gold fell 2%: 60,000 of the 150,000.
+    coin = next(h for h in data["holdings"] if h["key"] == "emami_coin")
+    assert coin["beside"]["day"] == {
+        "key": "gold_18k_gram", "change": pytest.approx(-0.02), "effect": -60_000}
+    assert next(h for h in data["holdings"] if h["key"] == "kama_stock")["beside"] == {}
+    # Read for the comparison, not held.
+    assert "gold_18k_gram" not in data["assets"]
+
+
+def test_gold_from_other_days_explains_nothing_and_changes_nothing(at, catalog, account):
+    now = at(WEDNESDAY)
+    before = days_back(WEDNESDAY - dt.timedelta(days=1), 60, TSE)
+    closes("IR_COIN_EMAMI", before, lambda i, d: 95_000 if i == 0 else 100_000)
+    closes("IR_GOLD_18K", before, lambda i, d: 100_000)
+    hold(account, catalog["emami_coin"], 1)
+    tick(catalog["emami_coin"], 95_000, now)  # still Tuesday's price
+    alone = get(account.user).data["assets"]
+    tick(catalog["gold_18k_gram"], 98_000, now)  # already Wednesday's
+    at(WEDNESDAY)  # drops the cached price map
+
+    data = get(account.user).data
+
+    assert data["assets"] == alone
+    assert day_of(get(account.user), "emami_coin")["change"] == pytest.approx(-0.05)
+    assert "day" not in data["holdings"][0]["beside"]
+
+
+def test_a_share_brings_its_filings_and_the_days_its_price_was_lowered(at, catalog, account, make_user):
+    now = at(WEDNESDAY)
+    candles("کاما", days_back(WEDNESDAY - dt.timedelta(days=1), 30, TSE), lambda i, d: 1000)
+    hold(account, catalog["kama_stock"], 100)
+    tick(catalog["kama_stock"], 900, now)
+    filing("کاما", WEDNESDAY - dt.timedelta(days=20), title="old")
+    filing("کاما", WEDNESDAY - dt.timedelta(days=5), title="week")
+    filing("کاما", WEDNESDAY, time="08:10:00", title="today")
+    filing("فولاد", WEDNESDAY, title="not held")
+    for symbol, factor in (("کاما", "1.25"), ("فولاد", "2")):
+        CorporateAction.objects.create(
+            symbol=symbol, date=from_gregorian(WEDNESDAY), factor=Decimal(factor), kind="dividend")
+
+    companies = get(account.user).data["companies"]
+
+    assert list(companies) == ["kama_stock"]
+    kama = companies["kama_stock"]
+    assert [(f["title"], f["date"], f["time"], f["new"]) for f in kama["filings"]] == [
+        ("today", "2026-12-16", "08:10", True), ("week", "2026-12-11", "18:21", False)]
+    assert kama["filings"][0]["link"].startswith("https://codal.ir/")
+    assert kama["adjusted_on"] == ["2026-12-16"]
+    assert kama["alerted"] is False
+
+    # Someone else's alert, a paused one and one for another company do not count.
+    Alert.objects.create(user=make_user("other@test.test"), kind="filing")
+    mine = Alert.objects.create(user=account.user, kind="filing", is_active=False)
+    Alert.objects.create(user=account.user, kind="filing", symbol="فولاد")
+    assert get(account.user).data["companies"]["kama_stock"]["alerted"] is False
+    Alert.objects.filter(pk=mine.pk).update(is_active=True)
+    assert get(account.user).data["companies"]["kama_stock"]["alerted"] is True
 
 
 # ------------------------------------------------------------- three totals

@@ -1373,7 +1373,9 @@ class ComparisonView(APIView):
 
     `GET` with no `subject` answers what the picker can offer; with one, it
     replays that holding into each of `targets` (comma-separated, defaulting to
-    the dollar, 18k gold and the Emami coin). Every refusal comes back as a
+    the dollar, 18k gold and the Emami coin). `view=purchases` answers for the
+    whole portfolio at once: every purchase still held, against gold, the coin,
+    the dollar, the euro and the stock index. Every refusal comes back as a
     `reason` code the page renders as a sentence, because most of them are data
     limits the user can act on -- property has no market series, a position
     with no recorded prices has no amount to move.
@@ -1386,10 +1388,12 @@ class ComparisonView(APIView):
     @concurrency_cap
     def get(self, request):
         from portfolio.services.comparison import (
-            MAX_WINDOW_DAYS, ComparisonError, comparable_assets, compare,
+            MAX_WINDOW_DAYS, ComparisonError, comparable_assets, compare, purchases,
         )
 
         account = _scope(request)
+        if request.query_params.get("view") == "purchases":
+            return Response(purchases(request.user, account))
         subject = request.query_params.get("subject")
         if not subject:
             return Response(comparable_assets(request.user, account))

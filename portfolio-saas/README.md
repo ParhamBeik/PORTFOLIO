@@ -268,6 +268,7 @@ services.
 | POST | `/api/token/refresh/` | refresh | new access token |
 | POST | `/api/auth/demo/` | – | read-only token for the example portfolio (404 while it is off) |
 | GET | `/api/auth/me/` | JWT | current user |
+| GET | `/api/explore/candles/<symbol>/` | JWT | open/high/low/close for a share, fund, currency, gold or crypto symbol. `step`: `day`, `week` (Saturday to Friday), `month` (Jalali), or `5m`, `15m`, `60m` for one `day` whose trades are stored. `series`: `unadjusted` or `adjusted` (daily rows of shares only; held back, with `held_back` saying so, while `ADJUSTED_CANDLE_REBASE` is off). `days`: 90, 365, 1825, 3650, `all`. Worked out on request, never stored |
 | GET | `/api/assets/` | JWT | asset catalog |
 | GET/POST | `/api/accounts/` | JWT | list / create accounts |
 | GET/PATCH/DELETE | `/api/accounts/<id>/` | JWT | account detail |
@@ -278,7 +279,7 @@ services.
 | POST | `/api/accounts/<id>/trades/` | JWT | buy / sell |
 | GET | `/api/accounts/<id>/performance/?basis=` | JWT | TWR / XIRR / cost basis |
 | GET | `/api/valuation/` | JWT | live net worth across accounts |
-| GET | `/api/valuation/changes/` | JWT | change and Toman effect of every holding over the last session, 30, 90 and 365 days, with 28 trend points; `?account=` |
+| GET | `/api/valuation/changes/` | JWT | change and Toman effect of every holding over the last session, 30, 90 and 365 days, with 28 trend points, the causes of each total and the held companies' filings of the week; `?account=` |
 | GET | `/api/snapshots/?days=` | JWT | net-worth history (for charts) |
 | GET/POST | `/api/alerts/` | JWT | list / set a price or filing alert |
 | PATCH/DELETE | `/api/alerts/<id>/` | JWT | pause or resume / delete an alert |

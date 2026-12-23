@@ -36,8 +36,8 @@ const valuation = {
   total_assets: 2, priced_assets: 2, quality_status: "partial", excluded: [], liabilities: [], total_liabilities: 0,
   items, hidden_items: [],
   markets: [
-    { market: "tse", label: "Stocks", open: false, last_priced_at: new Date(today).toISOString() },
-    { market: "gold_currency", label: "Gold & FX", open: true, last_priced_at: new Date(today).toISOString() },
+    { market: "stocks", label: "Stocks", open: false, last_priced_at: new Date(today).toISOString() },
+    { market: "gold_fx", label: "Gold & FX", open: true, last_priced_at: new Date(today).toISOString() },
   ],
   accounts: accounts.map((a, i) => ({
     id: a.id, name: a.name, total: i ? "44500000" : "1528000000", cash_tomans: i ? "0" : "1000000000",
@@ -53,18 +53,31 @@ const series = Array.from({ length: 30 }, (_, i) => ({
 }));
 
 const move = (change) => ({ change, since: iso(today - DAY), reason: change == null ? "no_history" : null });
+const cause = (group, effect, change, key) => ({ class: group, effect, change, keys: [key] });
+// Every sentence the effects card can print at once: a closed market, gold beside
+// a coin, a lowered share price, and filings with the longest real titles.
 const changes = {
+  trend_dates: [iso(today), iso(today + DAY)],
+  companies: {
+    kama_stock: {
+      alerted: false, adjusted_on: [iso(today)],
+      filings: [
+        { id: 2, title: "اطلاعات و صورت‌های مالی میاندوره‌ای تلفیقی دورهٔ ۶ ماهه منتهی به ۱۴۰۵/۰۶/۳۱ (حسابرسی نشده) (اصلاحیه)", link: "https://www.codal.ir/Reports/Decision.aspx?LetterSerial=x", date: iso(today), time: "18:21", new: true },
+        { id: 1, title: "گزارش فعالیت ماهانه دوره ۱ ماهه منتهی به ۱۴۰۵/۰۶/۳۱", link: "https://www.codal.ir/Reports/Decision.aspx?LetterSerial=y", date: iso(today - 3 * DAY), time: "09:05", new: false },
+      ],
+    },
+  },
   basis: "nominal_toman", total: 1572500000, periods: ["day", "30", "90", "365"],
   assets: {
     emami_coin: { session: iso(today), trend: Array.from({ length: 28 }, (_, i) => 100 + i), changes: { day: move(-0.006), 30: move(0.021), 90: move(0.16), 365: move(0.567) } },
     kama_stock: { session: iso(today), trend: Array.from({ length: 28 }, (_, i) => 100 - i), changes: { day: move(0.028), 30: move(-0.12), 90: move(-0.03), 365: move(null) } },
   },
   holdings: [
-    { account_id: 7, key: "emami_coin", value: 528000000, effects: { day: -3187123, 30: 10859941, 90: 72827586, 365: 191055520 } },
+    { account_id: 7, key: "emami_coin", value: 528000000, effects: { day: -3187123, 30: 10859941, 90: 72827586, 365: 191055520 }, beside: { day: { key: "gold_18k_gram", change: -0.004, effect: -2124748 } } },
     { account_id: 8, key: "kama_stock", value: 44500000, effects: { day: 1212062, 30: -6068182, 90: -1376289, 365: null } },
   ],
   totals: {
-    day: { effect: -1975061, change: -0.00125, missing: [] }, 30: { effect: 4791759, change: 0.003, missing: [] },
+    day: { effect: -1975061, change: -0.00125, missing: [], causes: [cause("Gold", -3187123, -0.006, "emami_coin"), cause("Stock", 1212062, 0.028, "kama_stock")] }, 30: { effect: 4791759, change: 0.003, missing: [] },
     90: { effect: 71451297, change: 0.047, missing: [] }, 365: { effect: 191055520, change: 0.138, missing: ["kama_stock"] },
   },
 };
@@ -101,7 +114,27 @@ const messages = [
   message(10, { kind: "daily_move", asset: share, price: "1780.0000", change_pct: "-4.20", read: true }),
 ];
 
-function respond(path) {
+// Compare: 400 days of purchases in three steps, with amounts in the billions.
+const putIn = (i) => (i < 120 ? 900000000 : i < 260 ? 1300000000 : 1650000000);
+const purchases = {
+  since: iso(today - 399 * DAY), put_in: 1650000000, counted_value: 2310000000, held_value: 3080000000,
+  basis: "nominal_toman", starts_low: true, index_date: iso(today - 3 * DAY),
+  series: Array.from({ length: 400 }, (_, i) => {
+    const grown = (by) => Math.round(putIn(i) * (1 + (by * i) / 399 + Math.sin(i / 9) * 0.015));
+    return { x: iso(today - (399 - i) * DAY), portfolio: grown(0.4), gold_18k_gram: grown(0.52), emami_coin: grown(0.47), usd_cash: grown(0.24), euro_cash: grown(0.26), tse_index: grown(0.12), put_in: putIn(i) };
+  }),
+  lines: [["portfolio", 0.4], ["gold_18k_gram", 0.52], ["emami_coin", 0.47], ["usd_cash", 0.24], ["tse_index", 0.12]]
+    .map(([key, growth]) => ({ key, growth, value: Math.round(1650000000 * (1 + growth)) })),
+  unavailable: [{ key: "euro_cash", label: "Euro", reason: "it has no price on a day you bought something" }],
+  left_out: [
+    { key: "kama_stock", label: "کاما", reason: "no_purchase" },
+    { key: "home", label: "آپارتمان", reason: "property" },
+    { key: "emami_coin", label: "سکه امامی", reason: "part_without_cost" },
+  ],
+};
+
+function respond(path, query) {
+  if (path === "/api/comparison/" && query.get("view") === "purchases") return purchases;
   if (path === "/api/alerts/") return { results: alerts };
   if (path === "/api/alerts/options/") return { assets: [{ ...coin, held: true }, { ...share, held: true }], companies: ["کاما"] };
   if (path === "/api/alerts/unread/") return { unread: 120 };
@@ -136,7 +169,8 @@ async function fixtureApi(page, { lang } = {}) {
     if (l) localStorage.setItem("lang", l);
   }, lang || "");
   await page.route("**/api/**", (route) => {
-    const body = respond(new URL(route.request().url()).pathname);
+    const url = new URL(route.request().url());
+    const body = respond(url.pathname, url.searchParams);
     if (body === null) {
       return route.fulfill({ status: 503, contentType: "application/json", body: '{"detail":"Fixture unavailable"}' });
     }
@@ -321,6 +355,26 @@ for (const width of [393, 1280]) {
       expect(text.match(/.*(?<![A-Za-z])T(?![A-Za-z]).*/g), `${route} still says T`).toBeNull();
       const { scrollWidth, offenders } = await overflow(page, width);
       expect(scrollWidth, `${route}: ${offenders.join("; ")}`).toBeLessThanOrEqual(width);
+    }
+  });
+}
+
+for (const width of [393, 1280]) {
+  test(`Compare answers in Persian and fits at ${width}px, for purchases and for holdings`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await fixtureApi(page, { lang: "fa" });
+    await page.goto("/compare");
+    const card = page.getByTestId("beat");
+    for (const question of ["bought", "held"]) {
+      await page.getByTestId(`beat-question-${question}`).click();
+      await expect(card.getByTestId("beat-answer")).toBeVisible();
+      await expect(card.locator("canvas")).toBeVisible();
+      expect((await card.innerText()).match(/[A-Za-z]{3,}/g), question).toBeNull();
+      // The table scrolls inside its card, so the page width hides a cut-off column.
+      const cut = await card.getByTestId("beat-table").evaluate((el) => el.offsetWidth - el.parentElement.clientWidth);
+      expect(cut, `${question}: the table is cut off`).toBeLessThanOrEqual(0);
+      const { scrollWidth, offenders } = await overflow(page, width);
+      expect(scrollWidth, `${question}: ${offenders.join("; ")}`).toBeLessThanOrEqual(width);
     }
   });
 }

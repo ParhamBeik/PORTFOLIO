@@ -1,14 +1,19 @@
 import { useState } from "react";
 import CorporateActions, { useCorporateActions } from "../../components/CorporateActions.jsx";
 import { Async, Button, Card, ButtonLink, Modal } from "../../components/ui.jsx";
-import { ago, isolate } from "../../format.js";
+import { useWorth } from "../../components/Worth.jsx";
+import { ago, holdingLabel, isolate } from "../../format.js";
 import { useT } from "../../i18n.js";
+
+// The rest are under each share in "What changed the total?".
+const SHOWN_FILINGS = 3;
 
 function Icon({ kind }) {
   const paths = {
     shares: "M10 4v12M4 10h12",
     house: "M3.5 9.5 10 4l6.5 5.5M5.5 8.5V16h9V8.5",
     price: "M10 5.5v5.5M10 14.2v.1",
+    filing: "M5.5 3.5h6l3 3v10h-9zM8 10h4M8 13h4",
   };
   return (
     <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-panel-2 text-muted">
@@ -33,13 +38,14 @@ function Item({ kind, title, detail, action }) {
 }
 
 /**
- * What only the reader can do, most urgent first. Three things today, each one
- * the server can prove: shares to confirm, a holding with no price, and a
- * property price older than 90 days.
+ * What only the reader can do, most urgent first. Each one the server can prove:
+ * shares to confirm, a holding with no price, a property price older than 90
+ * days, and a company's filing since yesterday that no alert of theirs covers.
  */
 export default function AttentionCard({ valuationState, onBooked }) {
   const t = useT();
   const actions = useCorporateActions();
+  const { changes } = useWorth();
   const [confirming, setConfirming] = useState(false);
   const pending = actions.data?.results || [];
   // One card for two answers: "nothing needs you" is only true when both said so.
@@ -47,7 +53,8 @@ export default function AttentionCard({ valuationState, onBooked }) {
     ...valuationState,
     error: valuationState.error || actions.error,
     loading: valuationState.loading || actions.loading,
-    data: valuationState.data && actions.data ? valuationState.data : null,
+    // Without the changes the rest of the list still stands; it only waits.
+    data: valuationState.data && actions.data && (changes.data || changes.error) ? valuationState.data : null,
     reload: () => { valuationState.reload(); actions.reload(); },
   };
   return (
@@ -87,6 +94,19 @@ export default function AttentionCard({ valuationState, onBooked }) {
                 title={t("The price of {name} is old", { name: isolate(h.label || h.asset) })}
                 detail={t("You last set it {age}. It counts in your total at that price.", { age: ago(h.age_seconds) })}
                 action={<ButtonLink to="/activity?add=trade">Update price</ButtonLink>}
+              />,
+            );
+          }
+          const filed = Object.entries(changes.data?.companies || {})
+            .filter(([, c]) => !c.alerted && c.filings[0]?.new && c.filings[0].link);
+          for (const [key, { filings: [newest] }] of filed.slice(0, SHOWN_FILINGS)) {
+            items.push(
+              <Item
+                key={`filing:${key}`}
+                kind="filing"
+                title={t("New filing from {name}", { name: isolate(holdingLabel((data.items || []).find((i) => i.key === key) || { key })) })}
+                detail={<bdi className="line-clamp-2">{newest.title}</bdi>}
+                action={<ButtonLink to={newest.link} target="_blank" rel="noopener noreferrer">Read it</ButtonLink>}
               />,
             );
           }
