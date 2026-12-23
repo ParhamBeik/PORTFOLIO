@@ -36,8 +36,14 @@ class IncompleteHistory(Exception):
     """The raw history cannot yet say where this symbol's adjustments fall."""
 
 
-def _is_step(close, reference) -> bool:
-    return reference > 0 and abs(reference / close - 1) > 0.001
+def _adjustment(previous, close, reference) -> float:
+    """What one day's reference price does to every earlier price; 1 is nothing.
+
+    A share moved to a new listing opens there from a nominal 1,000 while its
+    price carries on: 18,820 -> 1,000 -> 18,928 is not a 95% dividend.
+    """
+    nominal = reference == NOMINAL_REFERENCE and abs(close / previous - 1) < 0.5
+    return 1.0 if reference <= 0 or nominal else reference / previous
 
 
 def adjustment_factors(days, hidden=()) -> dict:
@@ -53,14 +59,10 @@ def adjustment_factors(days, hidden=()) -> dict:
     for index in range(len(ordered) - 1, -1, -1):
         day, close, reference = ordered[index]
         factors[day] = factor
-        if not index or reference <= 0:
-            continue
-        before, previous = ordered[index - 1][:2]
-        # A share moved to a new listing opens there from a nominal 1,000 while
-        # its price carries on: 18,820 -> 1,000 -> 18,928 is not a 95% dividend.
-        nominal = reference == NOMINAL_REFERENCE and abs(close / previous - 1) < 0.5
-        if not (nominal or (before, day) in hidden):
-            factor *= reference / previous
+        if index:
+            before, previous = ordered[index - 1][:2]
+            if (before, day) not in hidden:
+                factor *= _adjustment(previous, close, reference)
     return factors
 
 
@@ -68,13 +70,15 @@ def hidden_steps(days) -> list:
     """`[(before, after)]` where the reference moved across a missing session.
 
     With a session missing, an ordinary move on the lost day and a real dividend
-    look the same. 7 of 8,447 steps on main lines from 1395 to 1405-10-01.
+    look the same. From 1395 to 1405-10-01 main lines had 8,447 steps: 7 crossed
+    a missing session, and 6 of those were a nominal reference, so 1 is left.
     """
     ordered = sorted((d, float(pc), float(py or 0)) for d, pc, py in days if pc and pc > 0)
     return [
         (before, after)
-        for (before, close, _), (after, _, reference) in zip(ordered, ordered[1:])
-        if after >= REFERENCE_RELIABLE_FROM and _is_step(close, reference)
+        for (before, previous, _), (after, close, reference) in zip(ordered, ordered[1:])
+        if after >= REFERENCE_RELIABLE_FROM
+        and abs(_adjustment(previous, close, reference) - 1) > 0.001
         and sessions_between(before, after, market="tse") > 1
     ]
 
@@ -162,8 +166,11 @@ def stale_candles(symbol, timeframe=MarketCandle.ADJUSTED) -> list:
 
 
 @transaction.atomic
-def rebase(changes) -> int:
-    """Write what `stale_candles` returned. Callers keep the originals."""
+def rebase(changes, *, bump=True) -> int:
+    """Write what `stale_candles` returned. Callers keep the originals.
+
+    With `bump=False` the caller must call `bump_price_epoch()` when it is done.
+    """
     from portfolio.services.returns import bump_price_epoch
 
     from .ingest import _lineage
@@ -182,7 +189,7 @@ def rebase(changes) -> int:
         rows, batch_size=1000, update_conflicts=True,
         unique_fields=["id"], update_fields=[*FIELDS, *lineage],
     )
-    if rows:
+    if rows and bump:
         # Rows change in place, so no max id moves; cached returns need the nudge.
         bump_price_epoch()
     return len(rows)

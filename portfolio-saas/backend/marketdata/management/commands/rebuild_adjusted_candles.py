@@ -41,16 +41,22 @@ class Command(BaseCommand):
         )
         rows = touched = 0
         skipped = []
-        for symbol in symbols:
-            try:
-                count = self._one(symbol, path if options["apply"] else None)
-            except IncompleteHistory as exc:
-                skipped.append(f"{symbol}: {exc}")
-                continue
-            rows += count
-            touched += bool(count)
-            if options["symbol"]:
-                self.stdout.write(f"{symbol}: {count} row(s)")
+        try:
+            for symbol in symbols:
+                try:
+                    count = self._one(symbol, path if options["apply"] else None)
+                except IncompleteHistory as exc:
+                    skipped.append(f"{symbol}: {exc}")
+                    continue
+                rows += count
+                touched += bool(count)
+                if options["symbol"]:
+                    self.stdout.write(f"{symbol}: {count} row(s)")
+        finally:
+            # Once for the whole run, also after a failure part-way: every
+            # reset makes the next reader rebuild its returns.
+            if options["apply"]:
+                bump_price_epoch()
         for reason in skipped:
             self.stdout.write(f"not checked, {reason}")
         verb = "repaired" if options["apply"] else "would change (read-only run)"
@@ -69,7 +75,7 @@ class Command(BaseCommand):
         ]
         if backup and changes:
             self._save(backup, changes)
-            rebase(changes)
+            rebase(changes, bump=False)
         return len(changes)
 
     def _save(self, path, changes):

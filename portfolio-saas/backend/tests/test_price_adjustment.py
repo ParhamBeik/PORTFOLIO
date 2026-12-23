@@ -89,7 +89,12 @@ def test_the_nominal_reference_of_a_new_listing_is_not_an_adjustment():
     # کیمازی, 1405-06-31: moved to a new listing, still trading near 19,000.
     moved = [("1405-06-30", 18820, 18820), ("1405-06-31", 18928, 1000)]
     assert adjustment.adjustment_factors(moved) == {"1405-06-30": 1, "1405-06-31": 1}
-    # A fund split that really lands on 1,000 still counts.
+    # The step is explained, so a missing day before it no longer blocks a repair.
+    assert adjustment.hidden_steps([("1405-06-29", 18820, 18820), moved[1]]) == []
+    # کاردان, 1405-06-15: a real 10-for-1 fund split still counts.
+    split = [("1405-06-14", 280428, 279000), ("1405-06-15", 28100, 28042)]
+    assert adjustment.adjustment_factors(split)["1405-06-14"] == pytest.approx(0.1, rel=1e-4)
+    # So does one whose reference really is 1,000.
     split = [("1405-06-30", 10000, 10000), ("1405-06-31", 1010, 1000)]
     assert adjustment.adjustment_factors(split)["1405-06-30"] == pytest.approx(0.1)
 
@@ -152,7 +157,9 @@ def test_a_missing_raw_day_is_reported_and_never_read_as_an_adjustment():
 
 
 @pytest.mark.django_db
-def test_nightly_check_withdraws_a_spike_the_repair_removed_and_can_flag_it_again():
+def test_nightly_check_withdraws_a_spike_the_repair_removed_and_can_flag_it_again(
+    django_capture_on_commit_callbacks,
+):
     from marketdata.models import RejectedRecord
     from marketdata.tasks import nightly_series_validation
 
@@ -171,7 +178,12 @@ def test_nightly_check_withdraws_a_spike_the_repair_removed_and_can_flag_it_agai
     assert closes("نمونه") == [99, 101, 101, 102]
     assert verdict() == "recovered"
     MarketCandle.objects.filter(symbol="نمونه", date_time="1405-09-16").update(close_price=1010)
-    assert verdict() == "quarantined"
+    from portfolio.services.returns import price_epoch
+
+    before = price_epoch()
+    with django_capture_on_commit_callbacks(execute=True):
+        assert verdict() == "quarantined"
+    assert price_epoch() > before  # cached returns must see the reopened verdict
 
 
 def test_days_before_the_reference_is_reliable_are_not_invented():
