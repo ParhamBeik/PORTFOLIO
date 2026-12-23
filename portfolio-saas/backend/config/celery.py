@@ -97,6 +97,18 @@ app.conf.beat_schedule = {
         "task": "portfolio.tasks.fetch_and_publish",
         "schedule": 20.0,
     },
+    # Compares prices and filings already stored; it asks no provider for anything.
+    # `expires` drops ticks that queued up behind a slow worker: the newest one
+    # does all of their work.
+    "check-alerts-every-minute": {
+        "task": "portfolio.tasks.check_alerts",
+        "schedule": 60.0,
+        "options": {"expires": 60},
+    },
+    "prune-alert-messages-nightly": {
+        "task": "portfolio.tasks.prune_alert_messages",
+        "schedule": crontab(hour=2, minute=30),
+    },
     "marketdata-archive-every-minute": {
         "task": "marketdata.tasks.archive_tick",
         "schedule": 15.0,

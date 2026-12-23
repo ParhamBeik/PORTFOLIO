@@ -889,6 +889,44 @@ def prune_expired_refresh_tokens():
     return result
 
 
+@shared_task(ignore_result=True, time_limit=90, soft_time_limit=75)
+def check_alerts():
+    """Turn stored prices and filings into messages. Beat runs it every minute.
+
+    Safe to run twice at once or be redelivered: firing is a conditional update
+    in `services.alerts`, so a second run finds nothing left to do. Prices and
+    filings are separate steps, so one failing does not silence the other. A run
+    that fires nothing writes no workflow row; there are 1,440 of them a day.
+    """
+    from portfolio.services import alerts
+
+    outcome = WorkflowOutcome("check_alerts", destination_table="AlertEvent")
+    fired, errors = {}, []
+    for name, check in (("price", alerts.check_prices), ("move", alerts.check_daily_moves),
+                        ("filing", alerts.check_filings)):
+        try:
+            fired[name] = check()
+        except Exception as exc:
+            logger.exception("Alert check failed: %s", name)
+            errors.append(f"{name}:{type(exc).__name__}")
+    total = sum(fired.values())
+    if total or errors:
+        outcome.finish(
+            WorkflowRun.Outcome.FAILED if errors else WorkflowRun.Outcome.SUCCESS,
+            rows_created=total, error_code=",".join(errors), metadata=fired,
+        )
+    return fired
+
+
+@shared_task(ignore_result=True)
+def prune_alert_messages():
+    from portfolio.services.alerts import prune_events
+
+    result = {"deleted": prune_events()}
+    _ledger_prune("prune_alert_messages", "AlertEvent", result)
+    return result
+
+
 def _ledger_prune(workflow, table, metadata):
 
     WorkflowOutcome(workflow, destination_table=table).finish(

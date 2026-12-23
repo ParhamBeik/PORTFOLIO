@@ -5,6 +5,14 @@ prices, then the Pro analytics endpoints.
 """
 from django.urls import path
 
+from .views.alerts import (
+    AlertDetailView,
+    AlertListCreateView,
+    AlertMessageListView,
+    AlertMessageReadView,
+    AlertOptionsView,
+    AlertUnreadView,
+)
 from .views.analytics import (
     AnalyticsView,
     AssetRankingView,
@@ -98,6 +106,12 @@ urlpatterns = [
     path("accounts/<int:account_id>/trades/", TradeView.as_view(), name="trade-create"),
     path("watchlist/", WatchlistView.as_view(), name="watchlist"),
     path("watchlist/<str:symbol>/", WatchlistItemView.as_view(), name="watchlist-item"),
+    path("alerts/", AlertListCreateView.as_view(), name="alert-list"),
+    path("alerts/options/", AlertOptionsView.as_view(), name="alert-options"),
+    path("alerts/unread/", AlertUnreadView.as_view(), name="alert-unread"),
+    path("alerts/messages/", AlertMessageListView.as_view(), name="alert-messages"),
+    path("alerts/messages/read/", AlertMessageReadView.as_view(), name="alert-messages-read"),
+    path("alerts/<int:pk>/", AlertDetailView.as_view(), name="alert-detail"),
     path("corporate-actions/", CorporateActionSuggestionListView.as_view(),
          name="corporate-action-list"),
     path("accounts/<int:account_id>/corporate-actions/accept/",

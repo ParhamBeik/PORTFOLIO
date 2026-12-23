@@ -280,6 +280,10 @@ services.
 | GET | `/api/valuation/` | JWT | live net worth across accounts |
 | GET | `/api/valuation/changes/` | JWT | change and Toman effect of every holding over the last session, 30, 90 and 365 days, with 28 trend points; `?account=` |
 | GET | `/api/snapshots/?days=` | JWT | net-worth history (for charts) |
+| GET/POST | `/api/alerts/` | JWT | list / set a price or filing alert |
+| PATCH/DELETE | `/api/alerts/<id>/` | JWT | pause or resume / delete an alert |
+| GET | `/api/alerts/options/` | JWT | assets and companies an alert can be set on |
+| GET/POST | `/api/alerts/messages/` · `/messages/read/` · `/unread/` | JWT | messages alerts left / mark read / count |
 | GET | `/api/insights/` | JWT | concentration / gold band / net-worth trend |
 | GET | `/api/analytics/` | JWT | risk diagnostics + correlation |
 | GET | `/api/optimization/my-optimal/` · `/frontier/` · `/best-overall/` | JWT | optimizer surfaces |

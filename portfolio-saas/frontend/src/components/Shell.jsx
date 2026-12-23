@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import AccountMenu from "./AccountMenu.jsx";
+import AlertBell from "./AlertBell.jsx";
 import LanguageToggle from "./LanguageToggle.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
 import Logo from "./Logo.jsx";
@@ -490,6 +491,7 @@ export default function Shell({ user, onLogout, onUserChange }) {
               <ThemeToggle />
               <LanguageToggle />
             </div>
+            {!user?.is_demo && <AlertBell />}
             {!user?.is_demo && <AccountMenu user={user} onLogout={onLogout} onUserChange={onUserChange} />}
 
             <button

@@ -16,6 +16,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../api.js", () => ({
+  alertUnread: vi.fn(() => Promise.resolve({ unread: 3 })),
   changePassword: vi.fn(),
   deleteAccount: vi.fn(),
   downloadExport: vi.fn(),
@@ -54,10 +55,10 @@ beforeEach(() => {
   api.valuationChanges.mockResolvedValue(day(-1340938, -0.00017));
 });
 
-const mount = (path = "/") =>
+const mount = (path = "/", user = USER) =>
   render(
     <MemoryRouter initialEntries={[path]}>
-      <Shell user={USER} onLogout={() => {}} onUserChange={() => {}} />
+      <Shell user={user} onLogout={() => {}} onUserChange={() => {}} />
     </MemoryRouter>
   );
 
@@ -122,6 +123,21 @@ describe("Worth bar", () => {
     mount(path);
     expect(screen.queryByTestId("worth-bar")).toBeNull();
     expect(api.valuationChanges).not.toHaveBeenCalled();
+  });
+});
+
+describe("Alert bell", () => {
+  it("shows how many messages are unread, on screen and to a screen reader", async () => {
+    mount();
+    expect(await screen.findByTestId("alert-bell-count")).toHaveTextContent("3");
+    const bell = screen.getByTestId("alert-bell");
+    expect(bell).toHaveAccessibleName("Alerts, 3 unread");
+    expect(bell).toHaveAttribute("href", "/alerts");
+  });
+
+  it("is not in the example portfolio, which belongs to nobody", () => {
+    mount("/", { ...USER, is_demo: true });
+    expect(screen.queryByTestId("alert-bell")).toBeNull();
   });
 });
 

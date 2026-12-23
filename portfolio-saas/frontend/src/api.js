@@ -595,11 +595,24 @@ export const restoreLedgerEntry = (accountId, entryId) =>
   api(`/api/accounts/${accountId}/ledger/${entryId}/`, { method: "POST" });
 export const deleteLedgerEntry = (accountId, entryId) =>
   api(`/api/accounts/${accountId}/ledger/${entryId}/`, { method: "DELETE" });
-// Capital increases the warehouse detected on the user's TSE holdings.
 export const watchlist = () => api("/api/watchlist/");
 export const watch = (symbol) => api("/api/watchlist/", { method: "POST", body: { symbol } });
 export const unwatch = (symbol) =>
   api(`/api/watchlist/${encodeURIComponent(symbol)}/`, { method: "DELETE" });
+// Alerts, and the messages they leave.
+export const listAlerts = () => api("/api/alerts/");
+export const alertOptions = () => api("/api/alerts/options/");
+export const createAlert = (body) => api("/api/alerts/", { method: "POST", body });
+export const setAlertActive = (id, isActive) =>
+  api(`/api/alerts/${id}/`, { method: "PATCH", body: { is_active: isActive } });
+export const deleteAlert = (id) => api(`/api/alerts/${id}/`, { method: "DELETE" });
+export const alertUnread = () => api("/api/alerts/unread/");
+export const alertMessages = (before) =>
+  api(`/api/alerts/messages/${before ? `?before=${before}` : ""}`);
+/** `{ ids: [...] }`, or `{ up_to: id }` for everything up to that message. */
+export const readAlertMessages = (body) =>
+  api("/api/alerts/messages/read/", { method: "POST", body });
+// Capital increases the warehouse detected on the user's TSE holdings.
 export const corporateActionSuggestions = () => api("/api/corporate-actions/");
 export const acceptCorporateAction = (accountId, { symbol, date, quantity }) =>
   api(`/api/accounts/${accountId}/corporate-actions/accept/`, {
