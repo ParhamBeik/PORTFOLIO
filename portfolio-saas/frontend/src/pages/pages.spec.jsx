@@ -2,7 +2,7 @@
 // for the primary Dashboard page against static fixture payloads at the component-boundary tier of the testing pyramid.
 
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { MemoryRouter } from "react-router-dom";
 import Dashboard from "./Dashboard.jsx";
