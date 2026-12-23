@@ -379,6 +379,28 @@ def test_monthly_sales_are_checked_against_their_own_table(archive):
 
 
 @pytest.mark.django_db
+def test_a_month_of_zero_sales_is_zero_and_not_missing(archive):
+    content = re.sub("<td>[۰-۹,]+</td>", "<td>۰</td>", SALES.decode()).encode()
+    announcement = CodalAnnouncement.objects.create(
+        symbol="نمونه", title="گزارش فعالیت ماهانه", code="m0", date_publish="1405-04-05",
+        link="https://codal.ir/Reports/Decision.aspx?LetterSerial=m0")
+    report = CodalReport.objects.create(
+        announcement=announcement, category=CodalAnnouncement.Category.PRODUCTION_SALES,
+        period_end="1405-03-31", parser_version=settings.CODAL_PARSER_VERSION, status=CodalReport.Status.PARSED)
+    _store(archive, report, content, extract_typed_facts(parse_html(content), 3, "1405-03-31").facts)
+
+    point, shown = check_codal_figures._shown("monthly_sales", report)
+    assert point["value"] == "0.000000000000"  # not "0E-12", which reads as no number
+    assert shown == {"sales.revenue": 0}
+    text = run()
+    assert "1 months: 1 statements: 1 right, 0 wrong, 0 not confirmed" in text
+    assert "returns - discounts: 1 pass, 0 fail" in text
+
+    facts_of(report).filter(verification_status="reconciled").update(numeric_value=None)
+    assert check_codal_figures._shown("monthly_sales", report) == (None, {})
+
+
+@pytest.mark.django_db
 def test_a_seed_repeats_its_sample(archive, monkeypatch):
     for month in range(1, 13):
         report = file_statement(archive, page(), published=f"1405-{month:02d}-01")
