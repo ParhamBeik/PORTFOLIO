@@ -101,7 +101,8 @@ release() {
 
 # watch <title> <quiet|pause> <backend> <frontend> [expected exit, default 0]
 watch() {
-  local title="$1" kind="$2" want="${5:-0}" rc=0 log="${work}/release.log" probe bad
+  local title="$1" kind="$2" want="${5:-0}" rc=0 log="${work}/release.log" probe bad began
+  began="$(date +%s)"
   echo "::group::${title}"
   /usr/bin/python3 "${source_dir}/scripts/release_probe.py" "https://${domain}" "${work}/probe.json" &
   probe=$!
@@ -120,7 +121,14 @@ P
   [[ "${rc}" == "${want}" ]] || problems+=("${title}: deploy.sh ended with ${rc}, expected ${want}")
   if [[ "${kind}" == quiet ]]; then
     bad="$(jq -r '[.[] | select(.failed > 0 or .longest_silence_s > 3)] | length' "${work}/probe.json")"
-    [[ "${bad}" == 0 ]] || problems+=("${title}: visitors noticed it")
+    if [[ "${bad}" != 0 ]]; then
+      problems+=("${title}: visitors noticed it")
+      echo "When each request failed (UTC):"
+      jq -r '.[].failed_at[]' "${work}/probe.json" | sort
+      echo "What Caddy said (UTC):"
+      docker logs --since "${began}" edge 2>&1 | jq -Rr 'fromjson? | select(.level == "error")
+        | "\(.ts | strftime("%H:%M:%S")).\("00\(.ts * 1000 % 1000 | floor)"[-3:]) \(.request.method) \(.request.uri) \(.status) \(.msg)"'
+    fi
     grep -q 'title=This release pauses' "${log}" && problems+=("${title}: announced a pause")
   else
     grep -q 'title=This release pauses' "${log}" || problems+=("${title}: paused without saying so")
