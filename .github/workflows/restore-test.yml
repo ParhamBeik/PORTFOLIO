@@ -11,6 +11,8 @@ on:
     paths:
       - "portfolio-saas/scripts/*backup*"
       - "portfolio-saas/scripts/restore_check.sh"
+      - "portfolio-saas/scripts/rehearse_restore.sh"
+      - "portfolio-saas/ops/host/vps-backup.sh"
       - "portfolio-saas/backend/*/migrations/**"
       - "portfolio-saas/docker-compose.prod.yml"
       - ".github/workflows/restore-test.yml"
@@ -119,6 +121,33 @@ jobs:
             echo "::error::a wrong passphrase was accepted"; exit 1
           fi
           [ "$(psql -At postgres -c "SELECT count(*) FROM pg_database WHERE datname LIKE 'restore_check_%'")" = 0 ]
+
+      # The server's own nightly script, not a copy of its flags, then the
+      # rehearsal on the file it made. Bama's side is 16 empty tables.
+      - name: The nightly backup script's file comes back in the rehearsal
+        run: |
+          docker run -d --name portfolio-saas-db-1 -e POSTGRES_USER=portfolio -e POSTGRES_DB=portfolio -e POSTGRES_HOST_AUTH_METHOD=trust timescale/timescaledb:2.17.2-pg16
+          docker run -d --name bama-postgres -e POSTGRES_USER=bama -e POSTGRES_DB=bama -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16-alpine
+          sleep 15
+          docker exec portfolio-saas-db-1 psql -qU portfolio -c "SELECT timescaledb_pre_restore()"
+          pg_dump --format=custom --no-owner --no-acl -d synthetic | docker exec -i portfolio-saas-db-1 pg_restore --exit-on-error --no-owner --no-acl -U portfolio -d portfolio
+          docker exec portfolio-saas-db-1 psql -qU portfolio -c "SELECT timescaledb_post_restore()"
+          for n in $(seq 16); do echo "CREATE TABLE t${n} (id int);"; done | docker exec -i bama-postgres psql -qU bama
+          sudo cp "${RUNNER_TEMP}/pass" /root/.portfolio_backup_passphrase
+          sudo cp "${RUNNER_TEMP}/pass" /root/.bama_backup_passphrase
+          sudo env BACKUP_ROOT="${RUNNER_TEMP}/nightly" MIN_FREE_KB=1 PORTFOLIO_DIR="$PWD" bash ops/host/vps-backup.sh
+          MAX_DISK_PERCENT=99 bash scripts/rehearse_restore.sh "${RUNNER_TEMP}"/nightly/portfolio/daily-*.dump.enc
+
+      - name: Half a file must be refused by both
+        run: |
+          file="$(ls "${RUNNER_TEMP}"/nightly/portfolio/daily-*.dump.enc)"
+          sudo truncate -s "$(( $(stat -c %s "${file}") / 2 ))" "${file}"
+          # What the nightly script checked before: the table of contents still lists every table.
+          { openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 -pass "file:${RUNNER_TEMP}/pass" -in "${file}" 2>/dev/null || true; } \
+            | docker exec -i portfolio-saas-db-1 pg_restore --list | grep -c 'TABLE DATA' | sed 's/^/old check, tables listed in half a file: /'
+          if MAX_DISK_PERCENT=99 bash scripts/rehearse_restore.sh "${file}"; then echo "::error::the rehearsal accepted half a file"; exit 1; fi
+          if sudo env BACKUP_ROOT="${RUNNER_TEMP}/nightly" MIN_FREE_KB=1 PORTFOLIO_DIR="$PWD" bash ops/host/vps-backup.sh; then echo "::error::the nightly script accepted half a file"; exit 1; fi
+          sudo test -s "${file}.rejected"
 
       # The commands a person follows on a rented machine, word for word.
       - name: The runbook's Docker steps work
