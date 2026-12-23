@@ -11,6 +11,7 @@ import { hasAnyHoldings } from "./holdingsGate.js";
 // Everything behind the sign-in. Its own chunk, so a stranger reading the
 // public page does not download the app.
 const Onboarding = lazy(() => import("./pages/Onboarding.jsx"));
+const Alerts = lazy(() => import("./pages/Alerts.jsx"));
 const Ops = lazy(() => import("./pages/Ops.jsx"));
 const PortfolioDestination = lazy(() => import("./pages/Consolidated.jsx").then((m) => ({ default: m.PortfolioDestination })));
 const ActivityDestination = lazy(() => import("./pages/Consolidated.jsx").then((m) => ({ default: m.ActivityDestination })));
@@ -57,6 +58,9 @@ export default function SignedIn({ user, onLogout, onUserChange }) {
                 onto a bare page whose only way out said "Back to sign in". */}
             <Route path="/privacy" element={<Legal kind="privacy" authed />} />
             <Route path="/terms" element={<Legal kind="terms" authed />} />
+            {/* Outside the gate: a watched company needs no holding. The example
+                portfolio belongs to nobody, so it has no alerts. */}
+            {!user.is_demo && <Route path="/alerts" element={<Alerts />} />}
             <Route element={<HoldingsGate user={user} />}>
               <Route index element={<PortfolioDestination user={user} />} />
               <Route path="/activity" element={<ActivityDestination />} />

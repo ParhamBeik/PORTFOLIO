@@ -1443,6 +1443,8 @@ ACCOUNT_SCOPED_ROUTES = [
     ("get", "/api/accounts/{account}/performance/"),
     ("get", "/api/accounts/{account}/data-quality/"),
     ("get", "/api/accounts/{account}/valuation/"),
+    ("patch", "/api/alerts/{alert}/"),
+    ("delete", "/api/alerts/{alert}/"),
 ]
 
 # List endpoints answer 200 with an empty page instead, because they filter on
@@ -1452,6 +1454,8 @@ ACCOUNT_SCOPED_ROUTES = [
 ACCOUNT_SCOPED_LISTS = [
     "/api/accounts/{account}/holdings/",
     "/api/accounts/{account}/liabilities/",
+    "/api/alerts/",
+    "/api/alerts/messages/",
 ]
 
 # Creation is the one that would actually move somebody else's money, and a
@@ -1472,7 +1476,7 @@ ACCOUNT_SCOPED_CREATES = [
 @pytest.fixture
 def victims_book(asset_catalog, make_user):
     """A fully populated account belonging to somebody else."""
-    from portfolio.models import Account, Holding, LedgerEntry, Liability
+    from portfolio.models import Account, Alert, AlertEvent, Holding, LedgerEntry, Liability
 
     owner = make_user(email="owner@test.test")
     account = Account.objects.create(user=owner, name="Private")
@@ -1487,9 +1491,13 @@ def victims_book(asset_catalog, make_user):
         account=account, asset=asset, kind=LedgerEntry.Kind.BUY,
         quantity=Decimal("1"), price_tomans=Decimal("100"),
     )
+    alert = Alert.objects.create(
+        user=owner, asset=asset, kind=Alert.Kind.PRICE_ABOVE, threshold=1, threshold_unit="toman"
+    )
+    AlertEvent.objects.create(user=owner, alert=alert, price=2)
     return {
         "account": account.id, "holding": holding.id,
-        "liability": liability.id, "entry": entry.id,
+        "liability": liability.id, "entry": entry.id, "alert": alert.id,
     }
 
 
@@ -1558,7 +1566,7 @@ def test_a_stranger_cannot_create_inside_another_users_account(
 
 
 def test_every_account_scoped_route_is_in_the_isolation_sweep():
-    """A new route under /accounts/<id>/ must join the sweep above.
+    """A new route under /accounts/<id>/ or /alerts/<id>/ must join the sweep above.
 
     Without this, adding an endpoint that forgets to scope its queryset ships
     green: the sweep only proves things about the routes it happens to list.
@@ -1570,7 +1578,7 @@ def test_every_account_scoped_route_is_in_the_isolation_sweep():
     declared = {
         str(pattern.pattern)
         for pattern in portfolio_urls.urlpatterns
-        if re.match(r"^accounts/<int:(pk|account_id)>/", str(pattern.pattern))
+        if re.match(r"^(accounts/<int:(pk|account_id)>|alerts/<int:pk>)/", str(pattern.pattern))
     }
     swept = (
         [template for _method, template in ACCOUNT_SCOPED_ROUTES]

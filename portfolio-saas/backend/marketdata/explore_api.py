@@ -48,7 +48,7 @@ def _instrument(symbol):
     ).first()
 
 
-def _safe_codal_link(url):
+def safe_codal_link(url):
     parsed = urlparse(url or "")
     return url if parsed.scheme == "https" and parsed.hostname in {"codal.ir", "www.codal.ir"} else None
 
@@ -153,7 +153,7 @@ def _monthly_sales(symbol, start, end):
             "period_start_jalali": fact.period_start,
             "period_end_jalali": period_end,
             "value": str(fact.numeric_value),
-            "source_url": _safe_codal_link(report.announcement.link),
+            "source_url": safe_codal_link(report.announcement.link),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
             "report_id": report.pk,
@@ -284,7 +284,7 @@ def _income_statements(symbol, start, end, *, latest=None):
             "net_margin_formula": "net_profit / operating_revenue * 100",
             "calculation_version": "income_margin_v1",
             "unit": "million_rial", "currency": "IRR",
-            "source_url": _safe_codal_link(report.announcement.link),
+            "source_url": safe_codal_link(report.announcement.link),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
             "report_id": report.pk,
@@ -364,7 +364,7 @@ def _balance_sheets(symbol, start, end, *, latest=None):
             "values": {code.removeprefix("balance."): _million_rial(row[code])
                        for code in sorted(row)},
             "unit": "million_rial", "currency": "IRR",
-            "source_url": _safe_codal_link(first.extraction.artifact.source_url),
+            "source_url": safe_codal_link(first.extraction.artifact.source_url),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
             "report_id": report.pk,
@@ -546,7 +546,7 @@ class StockDossierView(APIView):
                     "published_jalali": row.date_publish,
                     "category": row.doc_type.replace("_", " ").title() if row.doc_type else "Unclassified",
                     "category_basis": row.classified_by if row.doc_type else "none",
-                    "source_url": _safe_codal_link(row.link),
+                    "source_url": safe_codal_link(row.link),
                     "metric_status": "unverified",
                 }
                 for row in disclosures
