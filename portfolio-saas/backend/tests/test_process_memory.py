@@ -42,7 +42,16 @@ def test_beat_loses_nothing_by_not_knowing_the_task(name):
     task = app.tasks[name]  # a misspelt name would be sent and never run
     # The worker applies the time limits itself, and json is the default everywhere.
     # Any other option must be repeated in the schedule, or beat sends without it.
-    sent = {option for option, value in task._get_exec_options().items() if value is not None}
-    assert sent <= {"time_limit", "soft_time_limit", "serializer"} and task.serializer == "json"
-    entries = [e for e in app.conf.beat_schedule.values() if e["task"] == name]
-    assert all(e["options"] == {"ignore_result": True} for e in entries)
+    assert task.serializer == "json"
+    own = {
+        option: value for option, value in task._get_exec_options().items()
+        if value is not None and option not in ("time_limit", "soft_time_limit", "serializer")
+    }
+    for entry in app.conf.beat_schedule.values():
+        if entry["task"] == name:
+            assert entry["options"].items() >= {"ignore_result": True, **own}.items()
+
+
+def test_an_option_set_in_the_schedule_survives():
+    options = app.conf.beat_schedule["check-alerts-every-minute"]["options"]
+    assert options == {"expires": 60, "ignore_result": True}

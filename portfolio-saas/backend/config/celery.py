@@ -311,7 +311,7 @@ if settings.CODAL_ENABLED:
 # task classes it cannot read `ignore_result` from them, and Redis would keep an
 # hour of results.
 for _entry in app.conf.beat_schedule.values():
-    _entry["options"] = {"ignore_result": True}
+    _entry["options"] = {"ignore_result": True, **_entry.get("options", {})}
 
 
 @before_task_publish.connect
