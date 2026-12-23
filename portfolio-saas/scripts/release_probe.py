@@ -8,6 +8,7 @@ one opens the page and the script it names, one reads the API, one posts a
 sign-in. Any answer below 500 counts, except that the page and its script must
 be 200. Standard library only: used by test_release_gap.sh.
 """
+import datetime
 import json
 import re
 import signal
@@ -53,7 +54,7 @@ def sign_in():
 
 def visit(name, ask, result):
     began = last_good = time.monotonic()
-    requests, silence, slowest, failures = 0, 0.0, 0.0, {}
+    requests, silence, slowest, failures, failed_at = 0, 0.0, 0.0, {}, []
     while not stop.is_set():
         start = time.monotonic()
         try:
@@ -64,6 +65,7 @@ def visit(name, ask, result):
         requests += 1
         if problem:
             failures[problem] = failures.get(problem, 0) + 1
+            failed_at.append(f"{datetime.datetime.now(datetime.timezone.utc):%H:%M:%S.%f} {name}: {problem}")
         else:
             slowest = max(slowest, now - start)
             silence = max(silence, now - last_good)
@@ -72,6 +74,7 @@ def visit(name, ask, result):
     silence = max(silence, time.monotonic() - last_good)
     result[name] = {
         "requests": requests, "failed": sum(failures.values()), "failures": failures,
+        "failed_at": failed_at,
         "longest_silence_s": round(silence, 1), "slowest_answer_s": round(slowest, 1),
         "watched_s": round(time.monotonic() - began),
     }
