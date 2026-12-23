@@ -1,0 +1,31 @@
+name: TEMP measure
+on:
+  push:
+    branches: [claude/stoic-wozniak-0m53gr]
+    paths: [".github/tmp/**", ".github/workflows/tmp-measure.yml"]
+permissions:
+  contents: read
+jobs:
+  memory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        order: ["before after", "after before", "after arena"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with: { ref: batch/portfolio-2, path: base }
+      - run: |
+          docker build -q -t img:before base/portfolio-saas/backend &
+          docker build -q -t img:after portfolio-saas/backend
+          wait $!
+          docker tag img:after img:arena
+      - run: bash .github/tmp/measure.sh ${{ matrix.order }}
+  prune:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash .github/tmp/prune.sh
