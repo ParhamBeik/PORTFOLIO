@@ -1,0 +1,27 @@
+name: TEMP reachability
+on:
+  push:
+    branches: [claude/stoic-wozniak-0m53gr]
+    paths: [".github/workflows/tmp-probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3]
+    steps:
+      - run: |
+          for round in 1 2 3; do
+            for url in https://portfolio.parhambm.ir/ https://portfolio.parhambm.ir/api/health/ready/ https://portfolio.parhambm.ir/api/health/prices/ https://bama.parhambm.ir/; do
+              curl -sS -o body -m 20 -w "%{http_code} dns=%{time_namelookup} tls=%{time_appconnect} total=%{time_total} redirect=%{redirect_url} $url\n" "$url" || echo "FAILED $url"
+              case $url in */health/*) head -c 300 body; echo;; esac
+            done
+            sleep 40
+          done
+          for host in portfolio.parhambm.ir bama.parhambm.ir; do
+            echo | openssl s_client -connect "$host:443" -servername "$host" 2>/dev/null | openssl x509 -noout -issuer -dates
+          done
