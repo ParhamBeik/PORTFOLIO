@@ -462,6 +462,11 @@ TSETMC_DIRECT_ENABLED = os.getenv("TSETMC_DIRECT_ENABLED", "0") == "1"
 TSETMC_DIRECT_BASE_URL = os.getenv("TSETMC_DIRECT_BASE_URL", "https://cdn.tsetmc.com")
 BRSAPI_ENABLED = os.getenv("BRSAPI_ENABLED", "1") == "1"
 
+# Rewrite a share's older adjusted candles when a new dividend or capital raise
+# moves their base. Turn on only AFTER `rebuild_adjusted_candles --apply` has run
+# once: that command saves the original rows, this path does not.
+ADJUSTED_CANDLE_REBASE = os.getenv("ADJUSTED_CANDLE_REBASE", "0") == "1"
+
 # Politeness pacing for the free origins. Wallex served 60 requests in 17.1s with
 # no rate-limit headers and no throttling, i.e. it will let us take far more than
 # we should. Self-imposed, because an unmetered origin that stops answering is

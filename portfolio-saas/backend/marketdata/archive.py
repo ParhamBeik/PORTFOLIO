@@ -16,6 +16,7 @@ from django.db.models.functions import Least
 from django.utils import timezone
 
 from . import (
+    adjustment,
     endpoints as endpoint_registry,
     ingest,
     jalali,
@@ -31,6 +32,7 @@ from .fetchers import (
     fetch_transactions,
 )
 from .fetchers import MarketDataFetchError
+from .integrity import is_secondary_line
 from .models import (
     ArchiveFetchState,
     CodalAnnouncement,
@@ -496,19 +498,19 @@ def _fetch_and_ingest(state):
     elif endpoint == ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED:
         if use_direct:
             from .sources import tsetmc_direct
-            from .sources.http import SourceError
 
-            daily_rows = _tsetmc_daily_rows(ins_code)
-            try:
-                share_changes = tsetmc_direct.fetch_share_changes(ins_code)
-            except SourceError as exc:
-                raise MarketDataFetchError(str(exc)) from exc
-            payload = tsetmc_direct.build_adjusted_candles(daily_rows, share_changes)
+            payload = tsetmc_direct.build_adjusted_candles(
+                _tsetmc_daily_rows(ins_code), secondary_line=is_secondary_line(symbol),
+            )
         else:
             if endpoint in _FULL_HISTORY:
                 increment_historical_full_used()
             payload = fetch_candlesticks(settings.TSETMC_API_KEY, symbol, candle_type=3)
         result = ingest.ingest_candles(symbol, 3, payload)
+        if settings.ADJUSTED_CANDLE_REBASE:
+            # A new dividend or raise moves every older row, not only the days
+            # this fetch added; see `adjustment`.
+            adjustment.rebase(adjustment.stale_candles(symbol))
         expected = _candle_dates(payload)
         stored = set(MarketCandle.objects.filter(
             symbol=symbol, timeframe="1d_adj", date_time__in=expected
