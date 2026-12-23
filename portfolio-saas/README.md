@@ -167,6 +167,56 @@ market has no Plaid equivalent, so v1 uses manual or imported holdings.
 Password reset emails need SMTP (`EMAIL_HOST` and friends); without it the
 request still returns 200 and the send is logged as failed.
 
+## Phone sign-in
+
+People can sign up and sign in with an Iranian mobile number and a one-time code,
+beside email and password. It is **off by default** until an SMS account exists;
+while it is off the sign-in page looks as before and the endpoints answer 404.
+
+To turn it on:
+
+1. Open an account at [Kavenegar](https://console.kavenegar.com/membership/signup),
+   buy credit, and have the "advanced service" (`خدمات پیشرفته`) enabled. Code
+   messages need it.
+2. In the panel's verification section make a template with an English name and no
+   spaces or `_`, for example `portfoliologin`. Its text must contain `%token`,
+   for example `کد ورود پورتفولیو: %token`. Wait until it is approved.
+3. Put these in `.env.production` on the server, with the real key and name:
+   `PHONE_SIGN_IN_ENABLED=1`, `SMS_SENDER=kavenegar`, `KAVENEGAR_API_KEY=…`,
+   `KAVENEGAR_TEMPLATE=…`.
+4. Deploy, then sign in once with your own phone.
+
+To try it on a laptop: `PHONE_SIGN_IN_ENABLED=1 SMS_SENDER=pretend`. No SMS is
+sent; the code is appended to `pretend-sms.txt` in the temp folder (or
+`SMS_PRETEND_FILE`). The pretend sender refuses to work in production.
+
+| Rule | Value |
+|---|---|
+| Code | 6 digits, 3 minutes, single use, 5 tries, only its hash is kept |
+| New code for one number | after 60 seconds; at most 5 an hour and 10 a day |
+| One internet address | 20 codes and 60 tries an hour |
+| Whole site | 300 codes a day (`PHONE_CODES_SITE_PER_DAY`), which caps the bill |
+
+A code is sent whether or not the number has an account, and only a right code
+reveals which. The site-wide ceiling has a price: someone who burns through it
+stops phone sign-in for everybody until the next day; email still works.
+
+What a member without an email address can do:
+
+- **Lost password:** there is none. A new code is the way back in.
+- **Lost phone:** only the operator can help, by changing the number in Django admin
+  after checking who is asking. A member with an email signs in with it, and can
+  replace or remove the number from the account menu.
+- **Delete the account:** a fresh code to the number stands in for the password.
+- **Export:** the file carries the number and leaves the email blank.
+- **Sign out everywhere:** works as for everyone else.
+
+Turning the feature off again locks these members out until it is back on. In the
+database they hold a random `…@phone.invalid` address, which is never shown or mailed.
+
+To reuse it in another app copy `accounts/phone.py` and `accounts/sms.py`: the first
+needs only Django's cache and settings, the second one HTTP call.
+
 ## Example portfolio
 
 A visitor can look around a made-up portfolio without signing up. It is **off by
@@ -198,6 +248,9 @@ services.
 |---|---|---|---|
 | POST | `/api/auth/register/` · `/api/auth/login/` | – | create account / JWT pair |
 | POST | `/api/auth/password-reset/` · `/confirm/` | – | email a reset link / set the new password |
+| POST | `/api/auth/phone/code/` · `/phone/sign-in/` | – | send a code / spend it: signs in, or up (404 while it is off) |
+| POST/DELETE | `/api/auth/phone/link/code/` · `/phone/link/` | JWT | add or remove a number, with the password |
+| POST | `/api/auth/phone/delete-code/` | JWT | the code that deletes an account without a password |
 | POST | `/api/token/refresh/` | refresh | new access token |
 | POST | `/api/auth/demo/` | – | read-only token for the example portfolio (404 while it is off) |
 | GET | `/api/auth/me/` | JWT | current user |

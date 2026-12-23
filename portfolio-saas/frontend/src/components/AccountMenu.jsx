@@ -16,14 +16,19 @@ import {
   changePassword,
   deleteAccount,
   downloadExport,
+  linkPhone,
   logoutSession,
   registrationStatus,
+  requestDeleteCode,
+  requestPhoneLink,
   sessionExpiry,
+  unlinkPhone,
   updateProfile,
 } from "../api.js";
 import { dateTime } from "../format.js";
 import { isNative } from "../mobile.js";
 import { useApi } from "../useApi.js";
+import PhoneCode, { phoneErrorText, showPhone } from "./PhoneCode.jsx";
 import { Badge, Button, ErrorState, Field, Input, Modal } from "./ui.jsx";
 
 /** Staff is a real capability here — it is what puts Ops in the nav. */
@@ -162,10 +167,84 @@ function ChangePasswordModal({ onClose, onDone }) {
   );
 }
 
-function DeleteAccountModal({ onClose, onDeleted }) {
+/** Add, change or remove the number. Only for members with an email address:
+ *  for the others the number is the account. */
+function PhoneModal({ user, onClose, onDone }) {
+  const t = useT();
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  const finish = (updated, message) => {
+    onDone(updated, message);
+    onClose();
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      finish(await unlinkPhone(password), "Phone number removed.");
+    } catch (e) {
+      setError(phoneErrorText(e));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={user.phone ? "Change phone number" : "Add a phone number"}
+      subtitle="You can then sign in with a code sent to this number. Your email and password keep working."
+      onClose={onClose}
+      testId="account-phone-modal"
+    >
+      <PhoneCode
+        testId="account-phone"
+        action="Save number"
+        ready={Boolean(password)}
+        send={(phone) => requestPhoneLink(phone, password)}
+        check={async (phone, code) => finish(await linkPhone(phone, code), "Phone number saved.")}
+      >
+        <div className="mb-4">
+          <label htmlFor="account-phone-password" className="mb-1 block text-sm font-medium text-text">
+            {t("Your password")}
+          </label>
+          <Input
+            id="account-phone-password"
+            type="password"
+            autoComplete="current-password"
+            className="w-full"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            data-testid="account-phone-password"
+          />
+        </div>
+      </PhoneCode>
+      {user.phone && (
+        <div className="mt-4 border-t border-border pt-4">
+          <p className="mb-2 text-sm text-muted">
+            {t("Lost {number}, or gave it up? Remove it so nobody else can sign in with it.", { number: showPhone(user.phone) })}
+          </p>
+          <Button variant="danger" onClick={remove} disabled={busy || !password} data-testid="account-phone-remove">
+            Remove number
+          </Button>
+          {error && (
+            <p role="alert" className="mt-2 text-xs text-[var(--c-critical-text)]" data-testid="account-phone-remove-error">
+              {t(error)}
+            </p>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function DeleteAccountModal({ user, onClose, onDeleted }) {
   const t = useT();
   // The word in the reader's language: no switching keyboards to confirm.
   const word = t("DELETE");
+  // No email means no password either: a code to the number stands in for it.
+  const phoneOnly = !user.email && Boolean(user.phone);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -192,7 +271,7 @@ function DeleteAccountModal({ onClose, onDeleted }) {
       footer={
         <div className="flex justify-end gap-2">
           <Button onClick={onClose} disabled={busy}>Keep my account</Button>
-          <Button
+          {!phoneOnly && <Button
             variant="danger"
             onClick={submit}
             // The server checks both of these too; requiring them here is what
@@ -201,7 +280,7 @@ function DeleteAccountModal({ onClose, onDeleted }) {
             data-testid="account-delete-submit"
           >
             {busy ? "Deleting…" : "Delete permanently"}
-          </Button>
+          </Button>}
         </div>
       }
     >
@@ -209,7 +288,7 @@ function DeleteAccountModal({ onClose, onDeleted }) {
         <p className="text-sm text-muted">
           {t("Download your data first if you want to keep it — once this is done there is nothing left to export.")}
         </p>
-        <Input
+        {!phoneOnly && <Input
           label="Your password"
           type="password"
           autoComplete="current-password"
@@ -218,7 +297,7 @@ function DeleteAccountModal({ onClose, onDeleted }) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           data-testid="account-delete-password"
-        />
+        />}
         <Field label={t("Type {word} to confirm", { word })}>
           <Input
             label={t("Type {word} to confirm", { word })}
@@ -229,6 +308,18 @@ function DeleteAccountModal({ onClose, onDeleted }) {
             data-testid="account-delete-confirm"
           />
         </Field>
+        {phoneOnly && (
+          <PhoneCode
+            testId="account-delete-phone"
+            number={user.phone}
+            action="Delete permanently"
+            variant="danger"
+            auto={false}
+            ready={confirmation.trim() === word}
+            send={requestDeleteCode}
+            check={async (_, code) => { await deleteAccount({ code }); onDeleted(); }}
+          />
+        )}
         {error && <ErrorState error={error} testId="account-delete-error" />}
       </div>
     </Modal>
@@ -298,8 +389,10 @@ export default function AccountMenu({
   }, [open, panelFill, modal]);
 
   const role = roleOf(user);
-  const initial = (user?.email || "?").charAt(0).toUpperCase();
-  const displayName = fullName(user) || user?.email;
+  // What this person signs in with: the address, or the number when that is all.
+  const signsInWith = user?.email || showPhone(user?.phone);
+  const initial = (user?.email || fullName(user) || "?").charAt(0).toUpperCase();
+  const displayName = fullName(user) || signsInWith;
   const expires = untilLabel(sessionExpiry.value);
   const nameChanged =
     name.firstName !== (user?.first_name || "") ||
@@ -356,7 +449,7 @@ export default function AccountMenu({
         <span className="app-user-avatar" aria-hidden="true">{initial}</span>
         {/* In the header the avatar says whose account it is; the address
             costs the nav rail its single row until there is room for both. */}
-        <span className={`max-w-[11rem] truncate text-sm text-muted ${panelFill ? "" : "hidden 2xl:inline"}`}>{user.email}</span>
+        <span className={`max-w-[11rem] truncate text-sm text-muted ${panelFill ? "" : "hidden 2xl:inline"}`}>{signsInWith}</span>
         <svg
           width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"
           className={`shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
@@ -380,7 +473,7 @@ export default function AccountMenu({
             <span className="app-user-avatar !h-10 !w-10 !text-base" aria-hidden="true">{initial}</span>
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold text-text">{displayName}</p>
-              <p className="truncate text-xs text-muted">{user.email}</p>
+              <p className="truncate text-xs text-muted">{signsInWith}</p>
             </div>
             <span className="ml-auto">
               <Badge variant={role.variant} title={role.hint} testId="account-role">
@@ -391,6 +484,7 @@ export default function AccountMenu({
 
           <div className="border-b border-border py-2">
             <Row label="Member since">{user.date_joined ? dateTime(user.date_joined) : "—"}</Row>
+            {user.email && user.phone && <Row label="Phone number">{showPhone(user.phone)}</Row>}
             <Row label="Signed in">{expires || "active"}</Row>
             <Row label="Operations">{user.role === "admin" ? "Available" : "Not available"}</Row>
           </div>
@@ -428,9 +522,16 @@ export default function AccountMenu({
           </div>
 
           <div className="py-1">
-            <MenuItem onClick={() => setModal("password")} testId="account-change-password">
-              Change password
-            </MenuItem>
+            {signsInWith !== showPhone(user.phone) && (
+              <MenuItem onClick={() => setModal("password")} testId="account-change-password">
+                Change password
+              </MenuItem>
+            )}
+            {status.data?.phone_sign_in && user.email && (
+              <MenuItem onClick={() => setModal("phone")} testId="account-phone">
+                {user.phone ? "Change phone number" : "Add a phone number"}
+              </MenuItem>
+            )}
             <MenuItem onClick={signOutEverywhere} disabled={busy} testId="account-logout-all">
               Sign out on every device
             </MenuItem>
@@ -473,8 +574,15 @@ export default function AccountMenu({
       {modal === "password" && (
         <ChangePasswordModal onClose={() => setModal(null)} onDone={setNotice} />
       )}
+      {modal === "phone" && (
+        <PhoneModal
+          user={user}
+          onClose={() => setModal(null)}
+          onDone={(updated, message) => { onUserChange?.(updated); setNotice(message); }}
+        />
+      )}
       {modal === "delete" && (
-        <DeleteAccountModal onClose={() => setModal(null)} onDeleted={onLogout} />
+        <DeleteAccountModal user={user} onClose={() => setModal(null)} onDeleted={onLogout} />
       )}
     </div>
   );
