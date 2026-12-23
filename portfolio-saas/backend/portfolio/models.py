@@ -1287,3 +1287,102 @@ class WatchlistItem(models.Model):
             models.UniqueConstraint(fields=["user", "symbol"], name="uniq_watchlist_user_symbol"),
         ]
 
+
+class Alert(models.Model):
+    """One thing a user asked to be told about: a price, a daily move or a filing.
+
+    The rules that read these rows live in `services/alerts.py`. A threshold is
+    kept exactly as it was typed, with its unit beside it, and is converted only
+    when it is compared (`marketdata.currency.convert_quote`).
+    """
+
+    class Kind(models.TextChoices):
+        PRICE_ABOVE = "price_above", "Price reaches or rises above"
+        PRICE_BELOW = "price_below", "Price reaches or falls below"
+        DAILY_MOVE = "daily_move", "Price moves by a percent in a day"
+        FILING = "filing", "New company filing"
+
+    class Unit(models.TextChoices):
+        TOMAN = "toman", "Toman"
+        RIAL = "rial", "Rial"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="alerts"
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    # Price kinds only.
+    asset = models.ForeignKey(
+        Asset, on_delete=models.CASCADE, related_name="alerts", null=True, blank=True
+    )
+    # Filing kind only: one TSE symbol, or blank for every company the user holds
+    # or watches, resolved at each check so the list may change.
+    symbol = models.CharField(max_length=64, blank=True, default="")
+    threshold = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
+    threshold_unit = models.CharField(max_length=8, choices=Unit.choices, blank=True, default="")
+    percent = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+
+    is_active = models.BooleanField(default=True)
+    # When it was switched on, first or again. Nothing older than this is news.
+    since = models.DateTimeField(default=timezone.now)
+    # Threshold kinds: True = the next crossing fires, False = already past the
+    # value and waiting for the price to come back, None = no price seen yet.
+    armed = models.BooleanField(null=True, blank=True)
+    # Daily move: the Tehran day it last fired in each direction.
+    moved_up_on = models.DateField(null=True, blank=True)
+    moved_down_on = models.DateField(null=True, blank=True)
+    last_fired_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "symbol"], condition=models.Q(kind="filing"),
+                name="uniq_filing_alert_user_symbol",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(kind__in=["price_above", "price_below"], asset__isnull=False,
+                             threshold__gt=0, threshold_unit__in=["toman", "rial"])
+                    | models.Q(kind="daily_move", asset__isnull=False, percent__gt=0)
+                    | models.Q(kind="filing", asset__isnull=True)
+                ),
+                name="alert_fields_match_kind",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["kind"], condition=models.Q(is_active=True),
+                         name="alert_active_kind_idx"),
+        ]
+
+
+class AlertEvent(models.Model):
+    """One message: an alert that fired. Bounded by `services.alerts.prune_events`."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="alert_events"
+    )
+    alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")
+    # In the asset's own quote unit (`Asset.quote_unit`): Rial for a listed share.
+    price = models.DecimalField(max_digits=20, decimal_places=4, null=True, blank=True)
+    change_pct = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    # `marketdata.CodalAnnouncement` id. The title and link are read from there.
+    filing_id = models.BigIntegerField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            # One message per filing per person, also when an alert for one
+            # company and the alert for all of them both match it.
+            models.UniqueConstraint(
+                fields=["user", "filing_id"], condition=models.Q(filing_id__isnull=False),
+                name="uniq_alert_event_user_filing",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "-id"], name="alert_event_user_idx"),
+            models.Index(fields=["user"], condition=models.Q(read_at__isnull=True),
+                         name="alert_event_unread_idx"),
+        ]

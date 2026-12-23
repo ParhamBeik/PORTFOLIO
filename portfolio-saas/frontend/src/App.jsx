@@ -24,6 +24,7 @@ const Legal = page(() => import("./components/Legal.jsx"));
 const PAGE_TITLES = {
   "/": "Portfolio",
   "/activity": "Activity",
+  "/alerts": "Alerts",
   "/research": "Research",
   "/compare": "Compare",
   "/ledger": "Ledger",

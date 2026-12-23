@@ -47,6 +47,8 @@ from portfolio.models import (
     Liability,
     Snapshot,
     WatchlistItem,
+    Alert,
+    AlertEvent,
 )
 from portfolio.optimization_models import OptimizationSnapshot
 from research.models import ResearchRun
@@ -907,6 +909,8 @@ class ExportView(APIView):
             "liabilities.csv": _model_csv(Liability.objects.filter(account_id__in=account_ids)),
             "snapshots.csv": _model_csv(Snapshot.objects.filter(user=user)),
             "watchlist.csv": _model_csv(WatchlistItem.objects.filter(user=user)),
+            "alerts.csv": _model_csv(Alert.objects.filter(user=user)),
+            "alert_messages.csv": _model_csv(AlertEvent.objects.filter(user=user)),
             "properties.csv": _model_csv(Asset.objects.filter(owner=user)),
             "research_runs.csv": _model_csv(ResearchRun.objects.filter(user=user)),
             "corporate_action_dismissals.csv": _model_csv(
