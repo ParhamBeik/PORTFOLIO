@@ -1059,6 +1059,7 @@ export default {
   "{name} moved {pct} over the same days, more than this did.": "{name} در همین روزها {pct} تغییر کرد، یعنی بیشتر از این دارایی.",
   "{name} moved {pct} over the same days. That alone would be {part} of this {total}.": "{name} در همین روزها {pct} تغییر کرد. سهم آن به‌تنهایی {part} از این {total} است.",
   "On {date} the exchange lowered its price for a dividend or a capital increase. That cut is not part of this change.": "در {date} بورس قیمت این سهم را برای سود نقدی یا افزایش سرمایه پایین آورد. آن کاهش در این تغییر حساب نشده است.",
+  "On {date} the exchange lowered its price for a dividend or a capital increase.": "در {date} بورس قیمت این سهم را برای سود نقدی یا افزایش سرمایه پایین آورد.",
   "Filed on the same day": "در همان روز منتشر شد",
   "Filed on the same day, at {time}": "در همان روز منتشر شد، ساعت {time}",
   "Filed on {when}": "منتشرشده در {when}",

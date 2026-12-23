@@ -83,12 +83,20 @@ export function besideNote(row, period, t) {
   });
 }
 
-/** The exchange lowers a share's price on the day of a dividend or new shares. */
+/**
+ * The exchange lowers a share's price on the day of a dividend or new shares.
+ * Only Today's change is known to leave that cut out: in the stored adjusted
+ * closes of the longer periods the cut can still sit weeks before its real day.
+ */
 export function adjustedNote(row, period, t) {
   const since = row.changes[period]?.since;
   const day = since && row.session
     && (row.company?.adjusted_on || []).filter((d) => d > since && d <= row.session).at(-1);
-  return day
-    ? t("On {date} the exchange lowered its price for a dividend or a capital increase. That cut is not part of this change.", { date: isolate(date(day)) })
-    : null;
+  if (!day) return null;
+  return t(
+    period === "day"
+      ? "On {date} the exchange lowered its price for a dividend or a capital increase. That cut is not part of this change."
+      : "On {date} the exchange lowered its price for a dividend or a capital increase.",
+    { date: isolate(date(day)) },
+  );
 }

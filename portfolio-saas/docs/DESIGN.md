@@ -199,9 +199,13 @@ beside money split, holdings, performance and cost.
   with the date.
 - **Under a line,** only what stored data proves: what gold did for a coin (the dollar for
   18k gold) between the very same two sessions; that the exchange lowered a share's price for
-  a dividend or a capital increase, which the change already allows for; and the share's
-  newest filing of the week, the others folded. Say "filed on the same day", never that a
+  a dividend or a capital increase; and the share's newest filing of the week, the others
+  folded. Say "filed on the same day", never that a
   filing caused a move. Do not name which kind of price cut it was: the stored kind is a guess.
+- **"That cut is not part of this change" is said under Today only.** In the longer periods
+  most stored adjusted closes still carry the cut, days or weeks before its real date (66 of
+  69 larger cuts checked on 2026-12-23), so there the card gives only the date. The sentence
+  can return for them once the re-base repair (`ADJUSTED_CANDLE_REBASE`) has run.
 - **Periods:** Today, 1 month, 3 months, 1 year (no All). Opens on Today.
 - **House:** off at first, because it would cover the map. A checkbox adds it.
 - **API:** `items` of `GET /api/valuation/` give name, type and value;

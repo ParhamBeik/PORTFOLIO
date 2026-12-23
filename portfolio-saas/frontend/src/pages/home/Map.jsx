@@ -39,7 +39,7 @@ export default function MapSection({ state, onOpen }) {
   const [period, setPeriod] = useState("day");
   const [house, setHouse] = useState(false);
   return (
-    <div className="grid grid-cols-1 gap-3 sm:gap-[18px] lg:grid-cols-[1.9fr_1fr]">
+    <div className="grid grid-cols-1 gap-3 sm:gap-[18px] lg:grid-cols-[1.9fr_1fr] lg:items-start">
       <Card
         title="Map of your holdings"
         subtitle="Size is value, colour is change"

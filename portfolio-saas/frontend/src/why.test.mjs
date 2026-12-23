@@ -49,3 +49,8 @@ test("a price cut is mentioned only inside the days being measured", () => {
   assert.match(adjustedNote(row("2026-12-16"), "day", t), /not part of this change/);
   assert.equal(adjustedNote(row("2026-12-15"), "day", t), null);
 });
+
+test("over a longer period the cut is dated, never called left out", () => {
+  const row = { session: "2026-12-16", changes: { 30: { since: "2026-11-16" } }, company: { adjusted_on: ["2026-12-01"] } };
+  assert.match(plain(adjustedNote(row, "30", t)), /^On .* lowered its price for a dividend or a capital increase\.$/);
+});
