@@ -9,6 +9,7 @@ it does. The week is the Iranian one, Saturday to Friday; the month is Jalali.
 """
 from datetime import timedelta
 from decimal import Decimal
+from statistics import median_low
 
 from django.core.cache import cache
 from django.db import connection
@@ -36,13 +37,15 @@ PERIODS = ("day", "week", "month")
 MINUTES = {"5m": 5, "15m": 15, "60m": 60}
 IN_DAY_CACHE_SECONDS = 15 * 60
 
-#: The verdicts that take a day out of each share series. `series:1d_unadj` is
-#: left out on purpose: a "spike" there is a dividend or capital raise, which an
-#: unadjusted price is supposed to show.
+#: The verdicts that take a day out of each share series.
 _SHARE_REJECTIONS = {
     MarketCandle.ADJUSTED: ("stock_candle_adjusted", f"series:{MarketCandle.ADJUSTED}"),
-    MarketCandle.UNADJUSTED: ("stock_candle_unadjusted",),
+    MarketCandle.UNADJUSTED: ("stock_candle_unadjusted", f"series:{MarketCandle.UNADJUSTED}"),
 }
+#: The feed changes how much of a currency it quotes without saying so (10 yen,
+#: then 100 yen, both "Toman"). No Toman or Rial quote stored here moves this
+#: many times inside a month by itself.
+QUOTE_SIZE_JUMP = 5
 
 
 def price_text(value):
@@ -125,8 +128,10 @@ def _positive(price):
     return price if price is not None and price > 0 else None
 
 
-def _rejected_days(symbol, endpoints, since):
-    rows = RejectedRecord.objects.disqualifying().filter(symbol=symbol, endpoint__in=endpoints)
+def _rejected_days(symbol, endpoints, since, but=()):
+    rows = RejectedRecord.objects.disqualifying().filter(
+        symbol=symbol, endpoint__in=endpoints,
+    ).exclude(reason__in=but)
     if since:
         rows = rows.filter(date__gte=since)
     return set(rows.values_list("date", flat=True))
@@ -140,7 +145,10 @@ def share_sessions(symbol, timeframe, since, until):
     )
     if since:
         rows = rows.filter(date_time__gte=since)
-    rejected = _rejected_days(symbol, _SHARE_REJECTIONS[timeframe], since)
+    # A "spike" in the unadjusted series is a dividend or capital raise, which an
+    # unadjusted price is supposed to show. Any other verdict there still counts.
+    but = ("series_spike",) if timeframe == MarketCandle.UNADJUSTED else ()
+    rejected = _rejected_days(symbol, _SHARE_REJECTIONS[timeframe], since, but)
     sessions, left_out = {}, set()
     for stamp, open_, high, low, close, volume in rows.order_by("date_time").values_list(
         "date_time", "open_price", "high_price", "low_price", "close_price", "volume",
@@ -158,7 +166,32 @@ def share_sessions(symbol, timeframe, since, until):
     return list(sessions.values()), sorted(left_out)
 
 
-def quote_sessions(symbol, unit, since, until):
+def _same_size(price, reference):
+    return reference <= price * QUOTE_SIZE_JUMP and price <= reference * QUOTE_SIZE_JUMP
+
+
+def _one_quote_size(sessions, step):
+    """Keep each period to the quote size most of its days use -> (sessions, days left out).
+
+    A kept day can still carry an open, high or low of the other size (yen,
+    1396-09-25: open 384, close 3,840). That one price becomes unknown.
+    """
+    period = "month" if step == "day" else step
+    closes = {}
+    for row in sessions:
+        closes.setdefault(period_bounds(jalali.to_gregorian(row[0]), period), []).append(row[4])
+    usual = {bounds: median_low(prices) for bounds, prices in closes.items()}
+    kept, left_out = [], []
+    for day, open_, high, low, close, volume in sessions:
+        if not _same_size(close, usual[period_bounds(jalali.to_gregorian(day), period)]):
+            left_out.append(day)
+            continue
+        prices = (p if p is not None and _same_size(p, close) else None for p in (open_, high, low))
+        kept.append((day, *prices, close, volume))
+    return kept, left_out
+
+
+def quote_sessions(symbol, unit, since, until, step):
     """One currency, gold or crypto series in one unit -> (sessions, days left out)."""
     rows = GoldCurrencyHistory.objects.filter(symbol=symbol, date__lte=until, close_price__gt=0)
     if since:
@@ -173,6 +206,10 @@ def quote_sessions(symbol, unit, since, until):
             continue
         # The feed carries no traded volume for these.
         sessions.append((day, _positive(open_), _positive(high), _positive(low), close, None))
+    # Dollar and Tether quotes are coins: always one coin, and a coin can move this much.
+    if unit_label(unit)[1] in ("IRT", "IRR"):
+        sessions, resized = _one_quote_size(sessions, step)
+        left_out = sorted([*left_out, *resized])
     return sessions, left_out
 
 

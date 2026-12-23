@@ -33,6 +33,12 @@ def client(make_user):
     return client
 
 
+@pytest.fixture
+def repaired(settings):
+    """The setting that is switched on once the stored adjusted rows are repaired."""
+    settings.ADJUSTED_CANDLE_REBASE = True
+
+
 def _share(symbol="کاما", category=MarketInstrument.Category.STOCK):
     return MarketInstrument.objects.create(
         source=MarketInstrument.Source.TSETMC, category=category,
@@ -119,7 +125,7 @@ def test_first_candle_of_a_window_is_a_whole_period(client):
     assert month["volume"] == 12
 
 
-def test_dividend_inside_a_week_keeps_the_two_series_apart(client):
+def test_dividend_inside_a_week_keeps_the_two_series_apart(client, repaired):
     _share()
     # 1,000 falls to 800 when a 200 dividend is taken out on Monday.
     for day, raw, adjusted in (("1405-08-02", 1000, 800), ("1405-08-04", 800, 800)):
@@ -140,7 +146,7 @@ def test_dividend_inside_a_week_keeps_the_two_series_apart(client):
     assert client.get(URL.format("کاما"), {"series": "adjusted"}).data["candles"][0]["low"] == "790"
 
 
-def test_refused_and_incomplete_days_are_named(client):
+def test_refused_and_incomplete_days_are_named(client, repaired):
     _share()
     _day("1405-08-02", None, 110, 95, 105, 10, timeframe=ADJUSTED)
     _day("1405-08-03", 1, 1, 1, 1, 10, timeframe=ADJUSTED)
@@ -151,6 +157,60 @@ def test_refused_and_incomplete_days_are_named(client):
     # The open of the week is unknown, so it is not taken from another price.
     assert _ohlcv(data["candles"][0]) == (None, "110", "95", "105", 10)
     assert data["candles"][0]["incomplete_sessions"] == 1
+
+
+@pytest.mark.parametrize("step", ["day", "week", "month"])
+def test_adjusted_candles_are_held_back_until_the_repair(client, settings, monkeypatch, step):
+    _share()
+    _day("1405-08-02", 10, 12, 9, 11)
+    _day("1405-08-02", 1, 1, 1, 1, timeframe=ADJUSTED)
+    ask = {"step": step, "series": "adjusted"}
+
+    settings.ADJUSTED_CANDLE_REBASE = True
+    data = client.get(URL.format("کاما"), ask).data
+    assert (data["held_back"], len(data["candles"])) == (None, 1)
+
+    settings.ADJUSTED_CANDLE_REBASE = False
+    raw = client.get(URL.format("کاما"), {"step": step}).data
+    assert (raw["held_back"], len(raw["candles"])) == (None, 1)
+    # Not even read.
+    monkeypatch.setattr("marketdata.candles.share_sessions", None)
+    data = client.get(URL.format("کاما"), ask).data
+    assert (data["series"], data["candles"], data["stored_through"]) == ("adjusted", [], None)
+    assert "held back" in data["held_back"]
+
+
+def test_unadjusted_day_in_a_wrong_unit_is_left_out(client):
+    _share()
+    _day("1405-08-02", 1903, 1903, 1903, 1903)
+    _day("1405-08-03", 190, 190, 190, 190)
+    RejectedRecord.objects.create(
+        endpoint=f"series:{RAW}", symbol="کاما", date="1405-08-03", reason="unit_error")
+    data = client.get(URL.format("کاما")).data
+    assert (data["candles"][0]["low"], data["left_out_days"]) == ("1903", ["1405-08-03"])
+
+
+def test_block_board_has_no_adjusted_prices(client, repaired):
+    _share("کاما2")
+    _day("1405-08-02", 10, 10, 10, 10, symbol="کاما2", timeframe=ADJUSTED)
+    assert client.get(URL.format("کاما2"), {"series": "adjusted"}).status_code == 400
+
+
+@pytest.mark.parametrize("step", ["day", "week", "month"])
+def test_two_quote_sizes_never_share_a_candle(client, step):
+    # The feed quoted 10 yen on Saturday and 100 yen after it, both as Toman.
+    for day, open_, price in (
+        ("1405-08-02", 370, 370), ("1405-08-03", 382, 3820), ("1405-08-04", 3830, 3830),
+    ):
+        GoldCurrencyHistory.objects.create(
+            symbol="JPY", name="ین", unit="تومان", date=day,
+            open_price=open_, high_price=price, low_price=price, close_price=price)
+    data = client.get(URL.format("JPY"), {"step": step}).data
+    assert data["left_out_days"] == ["1405-08-02"]
+    first, last = data["candles"][0], data["candles"][-1]
+    # Sunday's open is of the other size, so it is unknown.
+    assert (first["open"], first["low"], first["incomplete_sessions"]) == (None, "3820", 1)
+    assert last["high"] == "3830"
 
 
 def test_currency_candles_carry_their_unit_and_no_volume(client):

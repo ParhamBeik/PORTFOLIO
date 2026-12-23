@@ -578,6 +578,7 @@ class CandleView(APIView):
 
     STEPS = (*candle_math.PERIODS, *candle_math.MINUTES)
     SERIES = {"adjusted": MarketCandle.ADJUSTED, "unadjusted": MarketCandle.UNADJUSTED}
+    HELD_BACK = "Adjusted prices are held back until the stored ones are repaired."
 
     def get(self, request, symbol):
         step = request.query_params.get("step", "week")
@@ -598,8 +599,20 @@ class CandleView(APIView):
         today = jalali.tehran_day()
         since = self._since(request, step, today)
         until = jalali.from_gregorian(today)
+        held_back = None
         if instrument is not None:
             head = self._share_head(instrument, series or "unadjusted")
+            if series == "adjusted" and head["board"] != "main":
+                # Their rows are stored under the adjusted name with raw prices.
+                raise ValidationError({
+                    "series": "Block and odd-lot boards have no adjusted prices.",
+                })
+            # Switched on only after the stored adjusted rows are repaired.
+            if series == "adjusted" and not settings.ADJUSTED_CANDLE_REBASE:
+                held_back = self.HELD_BACK
+        if held_back:
+            sessions, left_out = [], []
+        elif instrument is not None:
             sessions, left_out = candle_math.share_sessions(
                 symbol, self.SERIES[head["series"]], since, until,
             )
@@ -616,12 +629,15 @@ class CandleView(APIView):
                 "board": None, "main_symbol": None, "series": "quoted",
                 "unit": unit, "currency": currency, "volume_unit": None,
             }
-            sessions, left_out = candle_math.quote_sessions(symbol, newest.unit, since, until)
+            sessions, left_out = candle_math.quote_sessions(
+                symbol, newest.unit, since, until, step,
+            )
         return Response({
             **head,
             "step": step,
+            "held_back": held_back,
             "stored_through": sessions[-1][0] if sessions else None,
-            # Days the warehouse judged wrong, or quoted in another unit.
+            # Days the warehouse judged wrong, or quoted in another unit or size.
             "left_out_days": left_out,
             "candles": candle_math.group_sessions(sessions, step, today),
         })
