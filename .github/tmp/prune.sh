@@ -20,3 +20,4 @@ for script in old new; do
   echo "containers left: $(docker ps -aq | wc -l)"
   docker rm -f running >/dev/null
 done
+# rerun

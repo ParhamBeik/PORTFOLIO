@@ -46,11 +46,16 @@ fi
 # images, not two tags: an unchanged frontend gets a new tag on every release.)
 held=()
 trap '((${#held[@]} == 0)) || docker rm -v "${held[@]}" >/dev/null 2>&1 || true' EXIT
-while read -r ref; do
-  if id="$(docker create --pull never "${ref}" true 2>/dev/null)"; then held+=("${id}"); fi
-done < <(docker images --format '{{.CreatedAt}}\t{{.Repository}}\t{{.ID}}' | sort -r |
-  awk -F'\t' '$2 ~ "^(ghcr.io/parhambeik|local)/" && !known[$2, $3]++ && ++seen[$2] <= 2 {print $3}')
+images="$(docker images --format '{{.CreatedAt}}\t{{.Repository}}\t{{.Tag}}\t{{.ID}}' | sort -r)"
+while read -r image; do
+  if id="$(docker create --pull never "${image}" true 2>/dev/null)"; then held+=("${id}"); fi
+done < <(awk -F'\t' '$2 ~ "^(ghcr.io/parhambeik|local)/" && !known[$2, $4]++ && ++seen[$2] <= 2 {print $4}' <<<"${images}")
 docker image prune -a --filter "until=72h" -f >/dev/null 2>&1 || true
+# Newer Docker versions leave a kept image only one of its names. A roll back looks
+# for the release's own name, so give them back.
+while IFS=$'\t' read -r _ repo tag image; do
+  docker image inspect "${repo}:${tag}" >/dev/null 2>&1 || docker tag "${image}" "${repo}:${tag}" 2>/dev/null || true
+done < <(grep -v '<none>' <<<"${images}" || true)
 docker builder prune -a --filter "until=168h" -f >/dev/null 2>&1 || true
 
 # 4. Host caches, runner logs (>7d), and systemd journals

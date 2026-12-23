@@ -397,7 +397,8 @@ class ShellScripts(Case):
 echo "$*" >>{log}
 case "$1 $2" in
   "create --pull") echo "held-$4" ;;
-  "images --format") cut -f1,2,4 {self.tmp}/images ;;
+  "images --format") cat {self.tmp}/images ;;
+  "image inspect") [[ "$3" != *frontend:two ]] ;;  # a name the prune took
   "images --filter") cut -f2 {self.tmp}/images | grep ^ghcr ;;
   "images ghcr"*) awk -F'\\t' -v r="$2" '$2 == r {{print $1 "\\t" $2 ":" $3}}' {self.tmp}/images ;;
 esac
@@ -422,6 +423,7 @@ esac
         self.assertEqual(sorted(held), ["a2", "a3", "d1", "s1", "s2"])
         prune = steps.index("image prune -a --filter until=72h -f")
         self.assertTrue(all(steps.index(s) < prune for s in steps if s.startswith("create")))
+        self.assertEqual([s for s in steps if s.startswith("tag")], [f"tag s2 {site}:two"])
         self.assertGreater(steps.index("rm -v " + " ".join(f"held-{i}" for i in held)), prune)
 
     def test_a_release_keeps_itself_and_the_one_before(self):

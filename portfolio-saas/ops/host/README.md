@@ -50,12 +50,32 @@ adds the warning to the console's "Recent alerts" list.
 | Prices older than 15 minutes | `watchdog_prices.sh` | within 5 minutes |
 | Release stuck for over an hour | `ops_check.sh` | on the second hourly check |
 | Collector saved nothing for 4 days | `ops_check.sh` | within an hour |
+| A site does not answer from abroad, or its certificate ends within 14 days | GitHub, `site-watch.yml` | about 20 minutes, see below |
 
 The same problem is emailed once a day; a new problem is emailed at once.
 
-Not covered: if the whole server or its network is down, nothing on it can send
-mail. That needs a check from outside. The app's own warnings (quota, archive
-queue, disk forecast) also do not use email yet; they show in the console only.
+The app's own warnings (quota, archive queue, disk forecast) do not use email
+yet; they show in the console only.
+
+### The check from outside
+
+If the whole server or its network is down, nothing on it can send a warning.
+So GitHub asks both sites four times an hour (`.github/workflows/site-watch.yml`,
+`.github/scripts/site_watch.py`). It keeps trying for five minutes before it
+calls a site down, because a release can pause one for up to 100 seconds.
+
+- **The warning is one GitHub issue**, assigned to the repository's owner. Being
+  assigned is what makes GitHub notify you, by email and in the GitHub app. Check
+  once at <https://github.com/settings/notifications> that "Participating,
+  @mentions and custom" includes Email. The issue gets a comment when the list of
+  problems changes, and closes itself with a comment when everything is back.
+- **It looks from abroad.** If Iran's international connection is cut, it says
+  "down" while people in Iran can still open the sites.
+- **GitHub's schedule is not exact.** Runs start late when GitHub is busy, and
+  some are skipped. After 60 days without activity in the repository GitHub
+  switches the schedule off; turn it on again under
+  Actions, "Site watch", "Enable workflow".
+- To pause it, use "Disable workflow" on the same page.
 
 ### Turn email on
 
@@ -232,13 +252,27 @@ backup runs. Every "undo" puts back the copy saved in step 0.
    ssh vps 'docker update --cpus=0.25 bama-ml portfolio-saas-celery_worker_codal-1 portfolio-saas-celery_worker_archive-1'
    ```
 
-10. Check: every line should say `same`.
+10. Weekly clean-up and release script: old images. Step 4 again, plus
+   `app-release`, which now keeps two of each image instead of five. Not during a
+   release.
+
+   ```bash
+   ssh vps 'cp -pn /usr/local/sbin/app-release /root/host-ops-undo/ && cp -p /usr/local/sbin/vps-self-optimize.sh /root/host-ops-undo/vps-self-optimize.before-images.sh && cd /opt/apps/portfolio-repo/portfolio-saas/ops/host && install -m 755 app-release vps-self-optimize.sh /usr/local/sbin/'
+   ```
+
+   Undo:
+
+   ```bash
+   ssh vps 'install -m 755 /root/host-ops-undo/app-release /usr/local/sbin/app-release && install -m 755 /root/host-ops-undo/vps-self-optimize.before-images.sh /usr/local/sbin/vps-self-optimize.sh'
+   ```
+
+11. Check: every line should say `same`.
 
    ```bash
    portfolio-saas/ops/host/check_drift.sh
    ```
 
-The crontab, `app-release` and `vps-disk-watermark.sh` are unchanged.
+The crontab and `vps-disk-watermark.sh` are unchanged.
 
 ## Known, and left alone
 
@@ -250,6 +284,4 @@ The crontab, `app-release` and `vps-disk-watermark.sh` are unchanged.
   retries every 30 minutes and resumes by itself.
 - In `vps-backup.sh`, a failed Portfolio dump also skips Bama's that night. The
   warning names the step it stopped at.
-- `vps-self-optimize.sh` removes images unused for 72 hours, which can include
-  the previous release. Rolling back then has to pull or rebuild it.
 - `runner-watchdog` and its systemd timer also live only on the server.
