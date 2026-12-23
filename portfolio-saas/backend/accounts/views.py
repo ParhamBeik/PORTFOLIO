@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core.mail import send_mail
 from django.db import transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import HttpResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
@@ -47,12 +47,15 @@ from portfolio.models import (
     Liability,
     Snapshot,
     WatchlistItem,
+    Alert,
+    AlertEvent,
 )
 from portfolio.optimization_models import OptimizationSnapshot
 from research.models import ResearchRun
 
-from . import demo
+from . import demo, phone
 from .models import User
+from .phone_views import PhoneSignInView, delete_purpose, phone_error_response, sign_up_open
 from .serializers import (
     AdminUserSerializer,
     ChangePasswordSerializer,
@@ -233,6 +236,17 @@ class MobileTokenObtainPairView(MobileOriginMixin, TokenObtainPairView):
         response.data["user"] = UserSerializer(user).data
         response.data["session_expires_at"] = _session_expires_at()
         return response
+
+
+class MobilePhoneSignInView(MobileOriginMixin, PhoneSignInView):
+    def session(self, request, user):
+        access, refresh = _tokens(user)
+        return Response({
+            "access": access,
+            "refresh": refresh,
+            "user": UserSerializer(user).data,
+            "session_expires_at": _session_expires_at(),
+        })
 
 
 def _rotation_replay_key(refresh: str) -> str:
@@ -440,7 +454,7 @@ def disk_has_room():
 
 
 def signup_open():
-    return settings.REGISTRATION_OPEN and mail_is_deliverable() and disk_has_room()
+    return mail_is_deliverable() and sign_up_open()
 
 
 class RegisterView(generics.CreateAPIView):
@@ -499,10 +513,14 @@ class RegistrationStatusView(APIView):
 
     def get(self, request):
         return Response({
-            "registration_open": signup_open(),
+            # Open when at least one way in works. The email form asks the second.
+            "registration_open": signup_open() or (phone.enabled() and sign_up_open()),
+            "email_sign_up_open": signup_open(),
             "self_service_reset": mail_is_deliverable(),
             "contact_email": settings.CONTACT_EMAIL,
             "demo_open": demo.demo_user() is not None,
+            "phone_sign_in": phone.enabled(),
+            "phone_sign_up_open": phone.enabled() and sign_up_open(),
         })
 
 
@@ -542,7 +560,13 @@ class MeView(APIView):
                 {"confirmation": ["Type DELETE to confirm."]}, status=400
             )
         user = User.objects.select_for_update().get(pk=request.user.pk)
-        if not user.check_password(request.data.get("password", "")):
+        if not user.has_email and user.phone:
+            # No password exists, so a fresh code to the number stands in for it.
+            try:
+                phone.check_code(user.phone, request.data.get("sms_code"), delete_purpose(user))
+            except phone.PhoneError as exc:
+                return phone_error_response(exc)
+        elif not user.check_password(request.data.get("password", "")):
             return Response({"password": ["Password is incorrect."]}, status=400)
         _revoke_all(user)
         user.delete()
@@ -707,7 +731,7 @@ class PasswordResetRequestView(APIView):
                 settings.EMAIL_HOST,
             )
             return Response({"detail": RESET_ACCEPTED})
-        if user is not None:
+        if user is not None and user.has_email:
             try:
                 _send_reset_mail(user)
             except Exception:
@@ -749,7 +773,7 @@ class AdminPasswordResetLinkView(APIView):
             return Response({"detail": "email is required."}, status=400)
         normalized = User.objects.normalize_email(email.strip())
         user = User.objects.filter(email=normalized, is_active=True).first()
-        if user is None:
+        if user is None or not user.has_email:
             # No enumeration concern here -- the caller is already staff and can
             # list every user -- so this says plainly what happened rather than
             # handing back a link-shaped answer for an address that has none.
@@ -843,8 +867,9 @@ class ExportView(APIView):
         account_ids = list(accounts.values_list("id", flat=True))
         files = {
             "profile.csv": _csv_bytes(
-                ["id", "email", "first_name", "last_name"],
-                [[user.id, user.email, user.first_name, user.last_name]],
+                ["id", "email", "first_name", "last_name", "phone"],
+                [[user.id, user.email if user.has_email else "", user.first_name,
+                  user.last_name, user.phone or ""]],
             ),
             "accounts.csv": _csv_bytes(
                 ["id", "name", "broker", "goal", "cash_balance_tomans", "ledger_complete"],
@@ -884,6 +909,8 @@ class ExportView(APIView):
             "liabilities.csv": _model_csv(Liability.objects.filter(account_id__in=account_ids)),
             "snapshots.csv": _model_csv(Snapshot.objects.filter(user=user)),
             "watchlist.csv": _model_csv(WatchlistItem.objects.filter(user=user)),
+            "alerts.csv": _model_csv(Alert.objects.filter(user=user)),
+            "alert_messages.csv": _model_csv(AlertEvent.objects.filter(user=user)),
             "properties.csv": _model_csv(Asset.objects.filter(owner=user)),
             "research_runs.csv": _model_csv(ResearchRun.objects.filter(user=user)),
             "corporate_action_dismissals.csv": _model_csv(
@@ -923,7 +950,7 @@ class AdminUserListView(generics.ListAPIView):
         ).order_by("-date_joined")
         search = self.request.query_params.get("search")
         if search:
-            queryset = queryset.filter(email__icontains=search)
+            queryset = queryset.filter(Q(email__icontains=search) | Q(phone__icontains=search))
         active = self.request.query_params.get("active")
         if active in ("0", "1"):
             queryset = queryset.filter(is_active=active == "1")

@@ -22,6 +22,7 @@ from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 
+from .. import jalali
 from .http import SourceResponseError, fetch
 
 logger = logging.getLogger(__name__)
@@ -65,6 +66,29 @@ def fetch_stats(sources=None, destination="rls"):
     if not isinstance(stats, dict) or not stats:
         raise SourceResponseError("Nobitex returned no stats.", origin=ORIGIN)
     return stats
+
+
+def fetch_daily_closes(coin, start, end) -> dict:
+    """`{Jalali day: close in TOMAN}` for one coin, empty when it is not listed.
+
+    Unlike `/market/stats`, the chart history of an `IRT` pair is already in
+    toman: XRP read 289,000 on both here and Wallex (2026-12-23). Used only to
+    check stored prices, never to fill them.
+    """
+    payload = fetch(
+        f"{settings.NOBITEX_BASE_URL}/market/udf/history",
+        origin=ORIGIN,
+        params={"symbol": f"{coin.upper()}IRT", "resolution": "D",
+                "from": int(start.timestamp()), "to": int(end.timestamp())},
+        timeout=(5, 20),
+    )
+    if not isinstance(payload, dict) or payload.get("s") != "ok":
+        return {}
+    return {
+        jalali.from_epoch(stamp): float(close)
+        for stamp, close in zip(payload["t"], payload["c"])
+        if close
+    }
 
 
 def live_rows(stats=None):

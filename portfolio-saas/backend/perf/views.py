@@ -18,7 +18,7 @@ METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 # Page labels are `<pathname>` or `<pathname>:<view>`. Both halves are
 # whitelisted: anything a client can make up would otherwise become a rollup
 # row, and this endpoint is unauthenticated (sendBeacon carries no headers).
-PAGE_PATHS = frozenset({"/", "/activity", "/research", "/compare", "/risk", "/ops",
+PAGE_PATHS = frozenset({"/", "/activity", "/alerts", "/research", "/compare", "/risk", "/ops",
                         "/onboarding", "/login", "/signup", "/welcome"})
 PAGE_VIEWS = frozenset({"summary", "breakdown", "health", "transactions", "holdings",
                         "companies", "watchlist", "prices", "personal", "benchmark"})

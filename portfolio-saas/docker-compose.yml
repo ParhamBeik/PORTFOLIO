@@ -39,6 +39,8 @@ x-backend-env: &backend-env
   # all without knowing to export a variable no error message mentions.
   REGISTRATION_OPEN: ${REGISTRATION_OPEN:-1}
   DEMO_ENABLED: ${DEMO_ENABLED:-0}
+  PHONE_SIGN_IN_ENABLED: ${PHONE_SIGN_IN_ENABLED:-0}
+  SMS_SENDER: ${SMS_SENDER:-pretend}
   EMAIL_BACKEND: ${EMAIL_BACKEND:-django.core.mail.backends.console.EmailBackend}
   EMAIL_FILE_PATH: ${EMAIL_FILE_PATH:-/app/test-emails}
   FRONTEND_PASSWORD_RESET_URL: ${FRONTEND_PASSWORD_RESET_URL:-http://localhost:5173/reset-password}

@@ -72,6 +72,8 @@ class RegisterSerializer(serializers.ModelSerializer):
 
 class UserSerializer(serializers.ModelSerializer):
     is_demo = serializers.SerializerMethodField()
+    # Empty for a phone-only member: the stored placeholder is not theirs to see.
+    email = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -89,14 +91,18 @@ class UserSerializer(serializers.ModelSerializer):
             "date_joined",
             "last_login",
             "is_demo",
+            "phone",
         )
         read_only_fields = (
             "id",
-            "email",
+            "phone",
             "role",
             "date_joined",
             "last_login",
         )
+
+    def get_email(self, user) -> str:
+        return user.email if user.has_email else ""
 
     def get_is_demo(self, user) -> bool:
         return is_demo(user)
@@ -128,6 +134,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "date_joined",
             "last_login",
             "accounts_count",
+            "phone",
         )
         read_only_fields = tuple(f for f in fields if f != "is_active")
 

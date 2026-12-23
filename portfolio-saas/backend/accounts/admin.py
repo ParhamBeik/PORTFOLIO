@@ -7,6 +7,7 @@ from django.http import HttpResponse
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
 
+from . import phone
 from .models import User
 
 
@@ -14,6 +15,15 @@ class RoleChangeForm(UserChangeForm):
     class Meta(UserChangeForm.Meta):
         model = User
         fields = "__all__"
+
+    def clean_phone(self):
+        value = self.cleaned_data.get("phone")
+        if not value:
+            return None
+        try:
+            return phone.normalize(value)
+        except phone.PhoneError as exc:
+            raise ValidationError(exc.message) from None
 
     def clean(self):
         cleaned = super().clean()
@@ -53,15 +63,15 @@ class UserAdmin(DjangoUserAdmin):
     field that does not exist and would raise at form build time.
     """
 
-    list_display = ("email", "is_active", "role", "date_joined", "last_login")
+    list_display = ("email", "phone", "is_active", "role", "date_joined", "last_login")
     form = RoleChangeForm
     list_filter = ("is_active", "role")
-    search_fields = ("email", "first_name", "last_name")
+    search_fields = ("email", "phone", "first_name", "last_name")
     ordering = ("-date_joined",)
     filter_horizontal = ()
     readonly_fields = ("date_joined", "last_login")
     fieldsets = (
-        (None, {"fields": ("email", "password")}),
+        (None, {"fields": ("email", "phone", "password")}),
         ("Personal info", {"fields": ("first_name", "last_name")}),
         (
             "Permissions",

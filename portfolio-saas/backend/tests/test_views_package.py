@@ -22,7 +22,7 @@ import sys
 import pytest
 from django.urls import get_resolver
 
-SUBMODULES = ("_common", "admin_ops", "analytics", "catalog", "ledger", "valuation")
+SUBMODULES = ("_common", "admin_ops", "alerts", "analytics", "catalog", "ledger", "valuation")
 
 
 def _api_endpoints():

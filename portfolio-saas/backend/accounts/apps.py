@@ -7,6 +7,7 @@ class AccountsConfig(AppConfig):
 
     def ready(self):
         checks.register(mail_configured_check)
+        checks.register(phone_sign_in_check)
 
 
 def mail_configured_check(app_configs=None, **kwargs):
@@ -34,5 +35,25 @@ def mail_configured_check(app_configs=None, **kwargs):
             hint="Set EMAIL_HOST, EMAIL_HOST_USER, EMAIL_HOST_PASSWORD and DEFAULT_FROM_EMAIL "
             "in .env.production (Brevo: smtp-relay.brevo.com, port 587).",
             id="accounts.I001",
+        )
+    ]
+
+
+def phone_sign_in_check(app_configs=None, **kwargs):
+    """Say so when phone sign-in is switched on but cannot send, so it stays hidden.
+
+    An Info for the same reason as the mail check above.
+    """
+    from django.conf import settings
+
+    from .sms import sender
+
+    if not settings.PHONE_SIGN_IN_ENABLED or sender() is not None:
+        return []
+    return [
+        checks.Info(
+            "PHONE_SIGN_IN_ENABLED is 1 but no SMS sender is ready, so phone sign-in stays hidden.",
+            hint="Set SMS_SENDER=kavenegar, KAVENEGAR_API_KEY and KAVENEGAR_TEMPLATE.",
+            id="accounts.I002",
         )
     ]

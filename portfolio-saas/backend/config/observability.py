@@ -54,6 +54,17 @@ class RequestIDMiddleware:
             request_id_var.reset(token)
 
 
+# Names that hold a sign-in code or a phone number in request bodies and in the
+# local variables Sentry copies from each stack frame (accounts/phone.py, sms.py).
+PHONE_SIGN_IN_FIELDS = ("sms_code", "phone", "number", "receptor")
+
+
+def drop_sms_breadcrumb(crumb, hint):
+    """Kavenegar takes its key inside the URL, and Sentry notes every URL called."""
+    url = str((crumb.get("data") or {}).get("url", ""))
+    return None if "api.kavenegar.com" in url else crumb
+
+
 def init_sentry(dsn, *, environment="production"):
     if not dsn:
         return False
@@ -62,7 +73,16 @@ def init_sentry(dsn, *, environment="production"):
     except ImportError:
         logger.error("SENTRY_DSN is set but sentry-sdk is not installed.")
         return False
-    sentry_sdk.init(dsn=dsn, environment=environment, send_default_pii=False, traces_sample_rate=0)
+    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
+
+    sentry_sdk.init(
+        dsn=dsn,
+        environment=environment,
+        send_default_pii=False,
+        traces_sample_rate=0,
+        event_scrubber=EventScrubber(denylist=[*DEFAULT_DENYLIST, *PHONE_SIGN_IN_FIELDS], recursive=True),
+        before_breadcrumb=drop_sms_breadcrumb,
+    )
     return True
 
 

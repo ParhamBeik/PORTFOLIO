@@ -4,9 +4,13 @@ Login is by email (no username field), so the model ships an email-based
 manager; the default UserManager requires a username positional arg and would
 crash `create_user(email=..., password=...)`.
 """
+import uuid
+
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
 from django.utils import timezone
+
+PHONE_ONLY_DOMAIN = "phone.invalid"
 
 
 class UserManager(BaseUserManager):
@@ -63,6 +67,17 @@ class UserManager(BaseUserManager):
         extra_fields.setdefault("is_superuser", False)
         return self._create_user(email, password, **extra_fields)
 
+    def create_phone_user(self, number):
+        """A member who signs in by phone code and has no email or password.
+
+        `email` is this table's sign-in key and may not be empty, so the row gets
+        a random address nobody can receive mail at (`.invalid` never resolves).
+        `User.has_email` is what the rest of the code asks; the address itself is
+        never shown to the member. The code proved the number, so the account is
+        confirmed, which also keeps `delete_unconfirmed_users` away from it.
+        """
+        return self.create_user(email=f"{uuid.uuid4().hex}@{PHONE_ONLY_DOMAIN}", phone=number)
+
     def create_superuser(self, email, password=None, **extra_fields):
         extra_fields["role"] = "admin"
         extra_fields.setdefault("is_staff", True)
@@ -104,6 +119,10 @@ class User(AbstractUser):
     # banned member must not be able to lift a ban by confirming an address.
     email_confirmed_at = models.DateTimeField(null=True, blank=True)
 
+    # A proven Iranian mobile number, always as `+989121234567` (accounts.phone).
+    # Null for everyone who never added one. Unique: one number, one account.
+    phone = models.CharField(max_length=16, unique=True, null=True, blank=True)
+
     objects = UserManager()
 
     USERNAME_FIELD = "email"
@@ -119,6 +138,11 @@ class User(AbstractUser):
                 name="user_role_matches_django_flags",
             )
         ]
+
+    @property
+    def has_email(self) -> bool:
+        """False for a phone-only member, whose stored address is a placeholder."""
+        return not self.email.endswith(f"@{PHONE_ONLY_DOMAIN}")
 
     def save(self, *args, **kwargs):
         # Django admin and DRF still depend on these internal compatibility flags.

@@ -48,7 +48,7 @@ def _instrument(symbol):
     ).first()
 
 
-def _safe_codal_link(url):
+def safe_codal_link(url):
     parsed = urlparse(url or "")
     return url if parsed.scheme == "https" and parsed.hostname in {"codal.ir", "www.codal.ir"} else None
 
@@ -94,8 +94,7 @@ def _million_rial(fact):
     return format(fact.numeric_value * _TO_MILLION_RIAL[fact.unit], "f")
 
 
-def _monthly_sales(symbol, start, end):
-    """Latest filing for each month wins; an unverified correction hides prior totals."""
+def _latest_monthly_reports(symbol, start, end):
     announcements = CodalAnnouncement.objects.filter(symbol=symbol).select_related(
         "report"
     ).order_by("-date_publish", "-time_publish", "-pk")
@@ -111,6 +110,13 @@ def _monthly_sales(symbol, start, end):
         latest[period] = report if (report
                                     and report.category == category
                                     and report.period_end == period) else None
+    return latest
+
+
+def _monthly_sales(symbol, start, end, *, latest=None):
+    """Latest filing for each month wins; an unverified correction hides prior totals."""
+    if latest is None:
+        latest = _latest_monthly_reports(symbol, start, end)
     candidates = defaultdict(list)
     for fact in CodalCandidateFact.objects.filter(
         extraction__report_id__in=[report.pk for report in latest.values() if report],
@@ -153,7 +159,7 @@ def _monthly_sales(symbol, start, end):
             "period_start_jalali": fact.period_start,
             "period_end_jalali": period_end,
             "value": str(fact.numeric_value),
-            "source_url": _safe_codal_link(report.announcement.link),
+            "source_url": safe_codal_link(report.announcement.link),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
             "report_id": report.pk,
@@ -284,7 +290,7 @@ def _income_statements(symbol, start, end, *, latest=None):
             "net_margin_formula": "net_profit / operating_revenue * 100",
             "calculation_version": "income_margin_v1",
             "unit": "million_rial", "currency": "IRR",
-            "source_url": _safe_codal_link(report.announcement.link),
+            "source_url": safe_codal_link(report.announcement.link),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
             "report_id": report.pk,
@@ -364,7 +370,7 @@ def _balance_sheets(symbol, start, end, *, latest=None):
             "values": {code.removeprefix("balance."): _million_rial(row[code])
                        for code in sorted(row)},
             "unit": "million_rial", "currency": "IRR",
-            "source_url": _safe_codal_link(first.extraction.artifact.source_url),
+            "source_url": safe_codal_link(first.extraction.artifact.source_url),
             "published_jalali": report.announcement.date_publish,
             "is_correction": report.is_correction,
             "report_id": report.pk,
@@ -546,7 +552,7 @@ class StockDossierView(APIView):
                     "published_jalali": row.date_publish,
                     "category": row.doc_type.replace("_", " ").title() if row.doc_type else "Unclassified",
                     "category_basis": row.classified_by if row.doc_type else "none",
-                    "source_url": _safe_codal_link(row.link),
+                    "source_url": safe_codal_link(row.link),
                     "metric_status": "unverified",
                 }
                 for row in disclosures

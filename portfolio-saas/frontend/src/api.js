@@ -326,6 +326,7 @@ async function request(path, { method = "GET", body, _retried = false } = {}) {
     );
     // The CSV importer names the line at fault.
     if (Number.isInteger(detail?.row)) failure.row = detail.row;
+    if (Number.isInteger(detail?.retry_after)) failure.retryAfter = detail.retry_after;
     throw failure;
   }
   if (res.status === 204) return null;
@@ -362,16 +363,33 @@ export const confirmEmail = ({ uid, token }) =>
   api("/api/auth/verify-email/", { method: "POST", body: { uid, token } });
 export const resendConfirmation = (email) =>
   api("/api/auth/verify-email/resend/", { method: "POST", body: { email } });
+const keepNativeSession = async (data) => {
+  if (isNative) {
+    await prepareMobileAccount(data.user.id);
+    await setRefreshToken(data.refresh);
+  }
+  return data;
+};
 export const login = (email, password) =>
   api(isNative ? "/api/auth/mobile/login/" : "/api/auth/login/", {
     method: "POST", body: { email, password },
-  }).then(async (data) => {
-    if (isNative) {
-      await prepareMobileAccount(data.user.id);
-      await setRefreshToken(data.refresh);
-    }
-    return data;
-  });
+  }).then(keepNativeSession);
+// Phone codes. One pair for sign-in and sign-up alike: the server decides which
+// it was, and only after the code proves who holds the number.
+export const requestPhoneCode = (phone) =>
+  api("/api/auth/phone/code/", { method: "POST", body: { phone } });
+export const phoneSignIn = (phone, code) =>
+  api(isNative ? "/api/auth/mobile/phone/sign-in/" : "/api/auth/phone/sign-in/", {
+    method: "POST", body: { phone, sms_code: code },
+  }).then(keepNativeSession);
+export const requestPhoneLink = (phone, password) =>
+  api("/api/auth/phone/link/code/", { method: "POST", body: { phone, password } });
+export const linkPhone = (phone, code) =>
+  api("/api/auth/phone/link/", { method: "POST", body: { phone, sms_code: code } });
+export const unlinkPhone = (password) =>
+  api("/api/auth/phone/link/", { method: "DELETE", body: { password } });
+export const requestDeleteCode = () =>
+  api("/api/auth/phone/delete-code/", { method: "POST", body: {} });
 export const requestPasswordReset = (email) =>
   api("/api/auth/password-reset/", { method: "POST", body: { email } });
 export const confirmPasswordReset = ({ uid, token, newPassword, confirmPassword }) =>
@@ -409,10 +427,11 @@ export const changePassword = ({ oldPassword, newPassword, confirmPassword }) =>
     auth.tokens = data;
     return data;
   });
-export const deleteAccount = (password) =>
+// `proof` is the password, or `{ code }` for a phone-only member who has none.
+export const deleteAccount = (proof) =>
   api("/api/auth/me/", {
     method: "DELETE",
-    body: { password, confirmation: "DELETE" },
+    body: { ...(proof?.code ? { sms_code: proof.code } : { password: proof }), confirmation: "DELETE" },
   }).then(async (data) => {
     if (isNative) await clearMobileData();
     return data;
@@ -576,11 +595,24 @@ export const restoreLedgerEntry = (accountId, entryId) =>
   api(`/api/accounts/${accountId}/ledger/${entryId}/`, { method: "POST" });
 export const deleteLedgerEntry = (accountId, entryId) =>
   api(`/api/accounts/${accountId}/ledger/${entryId}/`, { method: "DELETE" });
-// Capital increases the warehouse detected on the user's TSE holdings.
 export const watchlist = () => api("/api/watchlist/");
 export const watch = (symbol) => api("/api/watchlist/", { method: "POST", body: { symbol } });
 export const unwatch = (symbol) =>
   api(`/api/watchlist/${encodeURIComponent(symbol)}/`, { method: "DELETE" });
+// Alerts, and the messages they leave.
+export const listAlerts = () => api("/api/alerts/");
+export const alertOptions = () => api("/api/alerts/options/");
+export const createAlert = (body) => api("/api/alerts/", { method: "POST", body });
+export const setAlertActive = (id, isActive) =>
+  api(`/api/alerts/${id}/`, { method: "PATCH", body: { is_active: isActive } });
+export const deleteAlert = (id) => api(`/api/alerts/${id}/`, { method: "DELETE" });
+export const alertUnread = () => api("/api/alerts/unread/");
+export const alertMessages = (before) =>
+  api(`/api/alerts/messages/${before ? `?before=${before}` : ""}`);
+/** `{ ids: [...] }`, or `{ up_to: id }` for everything up to that message. */
+export const readAlertMessages = (body) =>
+  api("/api/alerts/messages/read/", { method: "POST", body });
+// Capital increases the warehouse detected on the user's TSE holdings.
 export const corporateActionSuggestions = () => api("/api/corporate-actions/");
 export const acceptCorporateAction = (accountId, { symbol, date, quantity }) =>
   api(`/api/accounts/${accountId}/corporate-actions/accept/`, {

@@ -237,6 +237,11 @@ REST_FRAMEWORK = {
         # room full of guests can be accommodated without a deploy.
         "login": os.getenv("LOGIN_THROTTLE", "20/min"),
         "register": os.getenv("REGISTER_THROTTLE", "5/hour"),
+        # Phone codes, per IP: asking for one costs money, trying one is a guess.
+        # Roomy because Iranian mobile carriers put many people behind one
+        # address; the per-number limits below do the tight work.
+        "phone_code": os.getenv("PHONE_CODE_THROTTLE", "20/hour"),
+        "phone_check": os.getenv("PHONE_CHECK_THROTTLE", "60/hour"),
         # Opening the example portfolio, per IP. What a demo session then reads
         # is counted on the ordinary "user" bucket, and every demo visitor is the
         # same user, so all of them together get one member's share of the server.
@@ -308,6 +313,17 @@ REGISTRATION_OPEN = os.getenv("REGISTRATION_OPEN", "1") == "1"
 # the market feed to people without an account is confirmed. How to turn it on:
 # README, "Example portfolio".
 DEMO_ENABLED = os.getenv("DEMO_ENABLED", "0") == "1"
+# Sign-in with a phone code (`accounts/phone.py`). Hidden unless it is switched on
+# AND the sender is fully configured. README, "Phone sign-in", has the steps.
+PHONE_SIGN_IN_ENABLED = os.getenv("PHONE_SIGN_IN_ENABLED", "0") == "1"
+SMS_SENDER = os.getenv("SMS_SENDER", "")  # "kavenegar", or "pretend" outside production
+SMS_PRETEND_FILE = os.getenv("SMS_PRETEND_FILE", "")
+KAVENEGAR_API_KEY = os.getenv("KAVENEGAR_API_KEY", "")
+KAVENEGAR_TEMPLATE = os.getenv("KAVENEGAR_TEMPLATE", "")
+# Codes per number, and for the whole site because each message is paid for.
+PHONE_CODES_PER_HOUR = int(os.getenv("PHONE_CODES_PER_HOUR", "5"))
+PHONE_CODES_PER_DAY = int(os.getenv("PHONE_CODES_PER_DAY", "10"))
+PHONE_CODES_SITE_PER_DAY = int(os.getenv("PHONE_CODES_SITE_PER_DAY", "300"))
 # Shown on the terms and privacy pages. Kept in the environment, not the code,
 # because it is a real person's mailbox until the service has its own domain.
 CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "")
@@ -323,9 +339,10 @@ LOGIN_LOCK_FAILURES = int(os.getenv("LOGIN_LOCK_FAILURES", "10"))
 LOGIN_LOCK_SECONDS = int(os.getenv("LOGIN_LOCK_SECONDS", "900"))
 
 # Per-member caps for public sign-up, so one account cannot fill a shared disk
-# or a shared worker. `User.limit_multiplier` scales all three for one member.
+# or a shared worker. `User.limit_multiplier` scales all of them for one member.
 MAX_ACCOUNTS_PER_USER = int(os.getenv("MAX_ACCOUNTS_PER_USER", "5"))
 MAX_HOLDINGS_PER_USER = int(os.getenv("MAX_HOLDINGS_PER_USER", "300"))
+MAX_ALERTS_PER_USER = int(os.getenv("MAX_ALERTS_PER_USER", "50"))
 MAX_IMPORTS_PER_USER_PER_DAY = int(os.getenv("MAX_IMPORTS_PER_USER_PER_DAY", "20"))
 
 # Mail. `.env.production.example` has named these for some time; Django does
@@ -461,6 +478,11 @@ WALLEX_BASE_URL = os.getenv("WALLEX_BASE_URL", "https://api.wallex.ir")
 TSETMC_DIRECT_ENABLED = os.getenv("TSETMC_DIRECT_ENABLED", "0") == "1"
 TSETMC_DIRECT_BASE_URL = os.getenv("TSETMC_DIRECT_BASE_URL", "https://cdn.tsetmc.com")
 BRSAPI_ENABLED = os.getenv("BRSAPI_ENABLED", "1") == "1"
+
+# Rewrite a share's older adjusted candles when a new dividend or capital raise
+# moves their base. Turn on only AFTER `rebuild_adjusted_candles --apply` has run
+# once: that command saves the original rows, this path does not.
+ADJUSTED_CANDLE_REBASE = os.getenv("ADJUSTED_CANDLE_REBASE", "0") == "1"
 
 # Politeness pacing for the free origins. Wallex served 60 requests in 17.1s with
 # no rate-limit headers and no throttling, i.e. it will let us take far more than

@@ -16,6 +16,7 @@ from django.db.models.functions import Least
 from django.utils import timezone
 
 from . import (
+    adjustment,
     endpoints as endpoint_registry,
     ingest,
     jalali,
@@ -31,6 +32,7 @@ from .fetchers import (
     fetch_transactions,
 )
 from .fetchers import MarketDataFetchError
+from .integrity import is_secondary_line
 from .models import (
     ArchiveFetchState,
     CodalAnnouncement,
@@ -403,6 +405,20 @@ def _tsetmc_daily_rows(ins_code: str) -> list[dict]:
     return rows
 
 
+def _rebase_adjusted(symbol):
+    """Move older adjusted rows onto today's base; see `adjustment`.
+
+    Called after the raw history AND after the adjusted candles: it needs the
+    newest day in both, and either can land last.
+    """
+    if not settings.ADJUSTED_CANDLE_REBASE:
+        return
+    try:
+        adjustment.rebase(adjustment.stale_candles(symbol))
+    except adjustment.IncompleteHistory as exc:
+        logger.info("Adjusted candles of %s not re-based: %s", symbol, exc)
+
+
 def _fetch_and_ingest(state):
     endpoint = state.endpoint
     symbol = state.symbol
@@ -439,6 +455,7 @@ def _fetch_and_ingest(state):
                 increment_historical_full_used()
             payload = fetch_daily_history(settings.TSETMC_API_KEY, symbol, history_type=0)
         result = ingest.ingest_daily_history(symbol, payload)
+        _rebase_adjusted(symbol)
         expected = _record_dates(payload)
         stored = set(DailyStockHistory.objects.filter(
             symbol=symbol, date__in=expected
@@ -496,19 +513,20 @@ def _fetch_and_ingest(state):
     elif endpoint == ArchiveFetchState.Endpoint.STOCK_CANDLE_ADJUSTED:
         if use_direct:
             from .sources import tsetmc_direct
-            from .sources.http import SourceError
 
-            daily_rows = _tsetmc_daily_rows(ins_code)
-            try:
-                share_changes = tsetmc_direct.fetch_share_changes(ins_code)
-            except SourceError as exc:
-                raise MarketDataFetchError(str(exc)) from exc
-            payload = tsetmc_direct.build_adjusted_candles(daily_rows, share_changes)
+            payload = tsetmc_direct.build_adjusted_candles(
+                _tsetmc_daily_rows(ins_code),
+                symbol=symbol,
+                known_days=adjustment.stored_days(symbol),
+                find_hidden=adjustment.hidden_steps,
+                secondary_line=is_secondary_line(symbol),
+            )
         else:
             if endpoint in _FULL_HISTORY:
                 increment_historical_full_used()
             payload = fetch_candlesticks(settings.TSETMC_API_KEY, symbol, candle_type=3)
         result = ingest.ingest_candles(symbol, 3, payload)
+        _rebase_adjusted(symbol)
         expected = _candle_dates(payload)
         stored = set(MarketCandle.objects.filter(
             symbol=symbol, timeframe="1d_adj", date_time__in=expected

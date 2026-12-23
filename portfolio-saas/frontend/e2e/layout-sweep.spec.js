@@ -51,7 +51,34 @@ const series = Array.from({ length: 30 }, (_, i) => ({
   is_estimated: i < 20,
 }));
 
+// The longest sentences the Alerts page can print, in both units.
+const coin = { key: "emami_coin", name: "Emami Coin", name_fa: "سکه امامی", tse_symbol: "", asset_class: "Gold", quote_unit: "toman", price: "176000000" };
+const share = { key: "kama_stock", name: "Kama", name_fa: "کاما", tse_symbol: "کاما", asset_class: "Stock", quote_unit: "rial", price: "1780" };
+const alert = (id, fields) => ({
+  id, asset: null, symbol: "", threshold: null, threshold_unit: "", percent: null,
+  is_active: true, already_past: false, last_fired_at: null, created_at: new Date(today).toISOString(), ...fields,
+});
+const message = (id, fields) => ({
+  id, asset: null, threshold: null, threshold_unit: "", price: null, change_pct: null, filing: null,
+  created_at: new Date(today).toISOString(), read: false, ...fields,
+});
+const alerts = [
+  alert(1, { kind: "price_above", asset: coin, threshold: "170000000.0000", threshold_unit: "toman", already_past: true }),
+  alert(2, { kind: "price_below", asset: share, threshold: "1650.5000", threshold_unit: "rial" }),
+  alert(3, { kind: "daily_move", asset: coin, percent: "3.50", is_active: false }),
+  alert(4, { kind: "filing" }),
+];
+const messages = [
+  message(12, { kind: "filing", filing: { symbol: "کاما", title: "اطلاعات و صورت‌های مالی میاندوره‌ای دورهٔ ۶ ماهه منتهی به ۱۴۰۵/۰۶/۳۱ (حسابرسی نشده)", link: "https://www.codal.ir/Reports/Decision.aspx?LetterSerial=x" } }),
+  message(11, { kind: "price_above", asset: coin, threshold: "170000000.0000", threshold_unit: "toman", price: "170450000.0000" }),
+  message(10, { kind: "daily_move", asset: share, price: "1780.0000", change_pct: "-4.20", read: true }),
+];
+
 function respond(path) {
+  if (path === "/api/alerts/") return { results: alerts };
+  if (path === "/api/alerts/options/") return { assets: [{ ...coin, held: true }, { ...share, held: true }], companies: ["کاما"] };
+  if (path === "/api/alerts/unread/") return { unread: 120 };
+  if (path === "/api/alerts/messages/") return { unread: 2, more: true, results: messages };
   if (path === "/api/token/refresh/") return { access: "fixture-access" };
   if (path === "/api/auth/me/") return { id: 1, email: "fixture@example.test", role: "user", risk_profile: "balanced", date_joined: "2026-01-01T00:00:00Z" };
   if (path === "/api/auth/csrf/") return {};
@@ -122,7 +149,7 @@ async function settle(page) {
 }
 
 const WIDTHS = [360, 390, 768, 1280, 1920];
-const ROUTES = ["/", "/?view=breakdown", "/activity", "/compare"];
+const ROUTES = ["/", "/?view=breakdown", "/activity", "/compare", "/alerts"];
 
 for (const width of WIDTHS) {
   for (const scheme of ["light", "dark"]) {
@@ -174,6 +201,25 @@ for (const width of [390, 1280]) {
   });
 }
 
+// The header's blur boxes in anything fixed inside it: these dialogs opened cut
+// down to the header's own height, with their buttons out of reach.
+for (const width of [393, 1280]) {
+  test(`dialogs from the account menu open whole at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await fixtureApi(page);
+    await page.goto("/");
+    if (width < 768) await page.getByTestId("nav-toggle").click();
+    await page.getByTestId(width < 768 ? "user-email-mobile" : "user-email").click();
+    for (const name of ["password", "delete"]) {
+      await page.getByTestId(name === "password" ? "account-change-password" : "account-delete").click();
+      await expect(page.getByTestId(`account-${name}-modal`)).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId(`account-${name}-submit`)).toBeInViewport({ ratio: 1 });
+      await page.getByTestId(`account-${name}-modal-close`).click();
+      await expect(page.getByTestId("account-menu")).toBeVisible();
+    }
+  });
+}
+
 test("the Persian UI leaves no English on Home or in the add dialog", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 860 });
   await fixtureApi(page, { lang: "fa" });
@@ -203,6 +249,31 @@ test("the Persian UI leaves no English on Home or in the add dialog", async ({ p
   await page.locator("[data-testid^=add-transaction-portfolio-]").first().click();
   await page.getByTestId("add-transaction-category-gold").click();
   expect((await english()).filter((s) => !allowed.has(s))).toEqual([]);
+});
+
+test("the Alerts page and its form leave no English in Persian, and fit a phone", async ({ page }) => {
+  const width = 393;
+  await page.setViewportSize({ width, height: 860 });
+  await fixtureApi(page, { lang: "fa" });
+  await page.goto("/");
+  await expect(page.getByTestId("alert-bell-count")).toHaveText("۹۹+");
+  await page.getByTestId("alert-bell").click();
+  await expect(page.getByTestId("alerts-message")).toHaveCount(3);
+  await expect(page.getByTestId("alerts-table-row")).toHaveCount(4);
+  expect(await latinWords(page)).toEqual([]);
+  // A filing's title and date start on the right, like the line above them.
+  for (const line of await page.getByTestId("alerts-message").first().locator("div.mt-0\\.5").all()) {
+    expect(await line.evaluate((el) => getComputedStyle(el).unicodeBidi)).not.toBe("plaintext");
+  }
+
+  await page.getByTestId("alerts-new").click();
+  for (const kind of ["price_above", "price_below", "daily_move", "filing"]) {
+    await page.getByTestId("new-alert-kind").selectOption(kind);
+    expect(await latinWords(page), kind).toEqual([]);
+    const { scrollWidth, offenders } = await overflow(page, width);
+    expect(scrollWidth, `${kind}: ${offenders.join("; ")}`).toBeLessThanOrEqual(width);
+    await expect(page.getByTestId("new-alert-save")).toBeInViewport({ ratio: 1 });
+  }
 });
 
 test("the Persian sign-in page leaves no English, and offers the language switch", async ({ page }) => {
@@ -240,6 +311,25 @@ test("the Persian sign-in page leaves no English, and offers the language switch
     expect(english.filter((s) => s !== "Holdings"), mode).toEqual([]);
   }
 });
+
+// The anti-robot field used to sit 10,000 px to the left, which a right-to-left
+// page can scroll to: the Persian form opened off screen on a phone.
+for (const lang of ["fa", "en"]) {
+  for (const width of [393, 1280]) {
+    test(`/signup is exactly as wide as a ${width}px window (${lang})`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 850 });
+      await page.addInitScript((l) => localStorage.setItem("lang", l), lang);
+      await page.route("**/api/**", (route) =>
+        route.fulfill({ status: 200, contentType: "application/json", body: '{"registration_open":true,"self_service_reset":true}' }));
+      await page.goto("/signup");
+      const trap = page.locator("#auth-website");
+      await expect(trap).toHaveAttribute("tabindex", "-1");
+      const [pageWidth, windowWidth] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+      expect(pageWidth).toBe(windowWidth);
+      await expect(page.getByTestId("auth-email-input")).toBeInViewport();
+    });
+  }
+}
 
 test("switching language on an open page re-renders all of its text", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });

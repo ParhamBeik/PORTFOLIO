@@ -36,6 +36,7 @@ import logging
 from django.conf import settings
 
 from .. import jalali
+from ..adjustment import REFERENCE_RELIABLE_FROM, adjustment_factors
 from .http import SourceResponseError, fetch, iran_egress_proxy
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,9 @@ ENDPOINTS = {
 }
 
 CLIENT_TYPE_HISTORY_PATH = "/api/ClientType/GetClientTypeHistory/{ins_code}"
+INDEX_HISTORY_PATH = "/api/Index/GetIndexB2History/{ins_code}"
+#: The overall index (TEDPIX).
+OVERALL_INDEX_CODE = "32097828799138957"
 TRADE_HISTORY_PATH = "/api/Trade/GetTradeHistory/{ins_code}/{date_int}/true"
 
 
@@ -209,6 +213,19 @@ def fetch_trade_history(ins_code, jalali_date):
     return rows
 
 
+def fetch_index_closes(ins_code=OVERALL_INDEX_CODE) -> dict:
+    """`{jalali day: closing index value}`, whole history."""
+    payload = _get(INDEX_HISTORY_PATH.format(ins_code=ins_code))
+    rows = payload.get("indexB2") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise SourceResponseError("TSETMC index history had no indexB2.", origin=ORIGIN)
+    return {
+        day: float(row["xNivInuClMresIbs"])
+        for row in rows
+        if (day := _deven_to_jalali(row.get("dEven"))) and row.get("xNivInuClMresIbs")
+    }
+
+
 # ------------------------------------------------------------------ adapters
 
 def _deven_to_jalali(deven) -> str:
@@ -297,86 +314,66 @@ def adapt_real_legal(rows: list[dict]) -> list[dict]:
     return out
 
 
-def adapt_candles_unadjusted(daily_rows: list[dict]) -> dict:
-    """Adapt TSETMC closingPriceDaily rows to unadjusted Candlestick.php shape."""
+def _candles(daily_rows, factors=None) -> list[dict]:
+    """Traded days as candles, closing on the LAST TRADE (`pDrCotVal`).
+
+    `pClosing` is the exchange's volume-weighted official close. The supplier's
+    candles close on the last trade, so using the other one here changed the
+    closing rule for the days fetched 2026-12-10 to 12-15.
+    """
     candles = []
     for rec in daily_rows or []:
         vol = int(rec.get("qTotTran5J") or 0)
-        if vol <= 0:
-            continue
         jdate = _deven_to_jalali(rec.get("dEven"))
-        if not jdate:
-            continue
-        close = rec.get("pClosing") or rec.get("pDrCotVal") or 0
-        if close <= 0:
+        close = rec.get("pDrCotVal") or rec.get("pClosing") or 0
+        if vol <= 0 or not jdate or close <= 0:
             continue
         op = rec.get("priceFirst") or close
-        hi = rec.get("priceMax") or max(op, close)
-        lo = rec.get("priceMin") or min(op, close)
+        hi = max(rec.get("priceMax") or 0, op, close)
+        lo = min(rec.get("priceMin") or close, op, close)
+        if factors is not None:
+            factor = factors.get(jdate, 1.0)
+            op, hi, lo, close = (round(value * factor, 2) for value in (op, hi, lo, close))
         candles.append({
-            "date": jdate,
-            "open": op,
-            "high": max(hi, op, close),
-            "low": min(lo, op, close) if lo > 0 else min(op, close),
-            "close": close,
-            "volume": vol,
+            "date": jdate, "open": op, "high": hi, "low": lo,
+            "close": close, "volume": vol,
         })
-    return {"candle_daily": candles}
+    return candles
 
 
-def build_adjusted_candles(daily_rows: list[dict], share_changes: list[dict]) -> dict:
-    """Compute capital-increase-adjusted candles from daily history + share changes.
+def adapt_candles_unadjusted(daily_rows: list[dict]) -> dict:
+    """Adapt TSETMC closingPriceDaily rows to unadjusted Candlestick.php shape."""
+    return {"candle_daily": _candles(daily_rows)}
 
-    For every share change on `dEven` with `old > 0` and `new > 0`, prices strictly
-    before `dEven` are scaled by `old / new` (and volumes by `new / old`) so
-    historical returns are continuous across stock splits and capital raises.
+
+def build_adjusted_candles(daily_rows: list[dict], *, symbol="", known_days=(), find_hidden=None,
+                           secondary_line=False) -> dict:
+    """Adjusted candles from the exchange's own reference prices.
+
+    See `marketdata.adjustment` for the rule. Volume stays as traded: an
+    adjustment rescales prices, not the shares that changed hands. A block or
+    odd-lot board follows the main line's reference, so its prices stay raw.
+
+    Days before `REFERENCE_RELIABLE_FROM` are left out: the reference price misses
+    capital raises there, and no adjusted price is better than a false halving.
+    The raw days are stored either way. `known_days` are `adjustment.stored_days`,
+    used only for days this download left out. `find_hidden` is
+    `adjustment.hidden_steps`; a step it returns is reported and not applied,
+    so a day nobody holds cannot turn a market move into a dividend.
     """
-    events = []
-    for sc in share_changes or []:
-        try:
-            d = int(sc.get("dEven") or 0)
-            old = float(sc.get("numberOfShareOld") or 0)
-            new = float(sc.get("numberOfShareNew") or 0)
-        except (TypeError, ValueError):
-            continue
-        if d > 0 and old > 0 and new > 0 and old != new:
-            events.append((d, old / new))
-    events.sort(key=lambda x: x[0])
-
-    candles = []
+    days = {day: (close, reference) for day, close, reference in known_days}
     for rec in daily_rows or []:
-        vol = int(rec.get("qTotTran5J") or 0)
-        if vol <= 0:
-            continue
-        try:
-            deven = int(rec.get("dEven") or 0)
-        except (TypeError, ValueError):
-            continue
-        jdate = _deven_to_jalali(deven)
-        if not jdate:
-            continue
-        close = float(rec.get("pClosing") or rec.get("pDrCotVal") or 0)
-        if close <= 0:
-            continue
-
-        factor = 1.0
-        for ev_date, ratio in events:
-            if deven < ev_date:
-                factor *= ratio
-
-        op = float(rec.get("priceFirst") or close) * factor
-        hi = float(rec.get("priceMax") or max(op / factor, close)) * factor
-        lo_raw = float(rec.get("priceMin") or 0)
-        lo = (lo_raw * factor) if lo_raw > 0 else min(op, close * factor)
-        cl = close * factor
-        candles.append({
-            "date": jdate,
-            "open": round(op, 2),
-            "high": round(max(hi, op, cl), 2),
-            "low": round(min(lo, op, cl), 2),
-            "close": round(cl, 2),
-            "volume": max(1, int(round(vol / factor))) if factor > 0 else vol,
-        })
+        if rec.get("pClosing") and (day := _deven_to_jalali(rec.get("dEven"))):
+            days[day] = (rec["pClosing"], rec.get("priceYesterday"))
+    history = [(day, *prices) for day, prices in days.items()]
+    hidden = find_hidden(history) if find_hidden and not secondary_line else []
+    for before, after in hidden:
+        logger.warning("%s: no adjustment applied, a session is missing between %s and %s",
+                       symbol, before, after)
+    factors = {} if secondary_line else adjustment_factors(history, hidden)
+    candles = _candles(daily_rows, factors)
+    if not secondary_line:
+        candles = [row for row in candles if row["date"] >= REFERENCE_RELIABLE_FROM]
     return {"candle_daily_adjusted": candles}
 
 

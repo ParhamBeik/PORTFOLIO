@@ -88,6 +88,7 @@ Only living docs are kept; finished plans and dated audits live in git history.
 |---|---|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | you need the layering and where code belongs |
 | [`docs/REFERENCE.md`](docs/REFERENCE.md) | touching prices/units, warehouse safeguards, latency, operator commands |
+| [`docs/DESIGN.md`](docs/DESIGN.md) | building or restyling any page |
 | [`docs/STORAGE-POLICY.md`](docs/STORAGE-POLICY.md) | changing anything that stores data |
 | [`docs/QUOTA.md`](docs/QUOTA.md) | touching BrsApi calls or quota |
 | [`docs/DATA-SOURCES.md`](docs/DATA-SOURCES.md) | adding or changing a price origin |
@@ -167,6 +168,69 @@ market has no Plaid equivalent, so v1 uses manual or imported holdings.
 Password reset emails need SMTP (`EMAIL_HOST` and friends); without it the
 request still returns 200 and the send is logged as failed.
 
+## Phone sign-in
+
+People can sign up and sign in with an Iranian mobile number and a one-time code,
+beside email and password. It is **off by default** until an SMS account exists;
+while it is off the sign-in page looks as before and the endpoints answer 404.
+
+To turn it on:
+
+1. Open an account at [Kavenegar](https://console.kavenegar.com/membership/signup),
+   buy credit, and have the "advanced service" (`خدمات پیشرفته`) enabled. Code
+   messages need it.
+2. In the panel's verification section make a template with an English name and no
+   spaces or `_`, for example `portfoliologin`. Its text must contain `%token`,
+   for example `کد ورود پورتفولیو: %token`. Wait until it is approved.
+3. Put these in `.env.production` on the server, with the real key and name:
+   `PHONE_SIGN_IN_ENABLED=1`, `SMS_SENDER=kavenegar`, `KAVENEGAR_API_KEY=…`,
+   `KAVENEGAR_TEMPLATE=…`.
+4. Deploy, then sign in once with your own phone.
+
+To try it on a laptop with Docker: `PHONE_SIGN_IN_ENABLED=1 docker compose up`.
+Without Docker, also set `SMS_SENDER=pretend`, `ENVIRONMENT=dev` and
+`DJANGO_DEBUG=1`: the environment counts as production unless told otherwise, and
+there the pretend sender refuses to work. No SMS is sent; the code is appended to
+`pretend-sms.txt` in the backend's temp folder (or `SMS_PRETEND_FILE`).
+
+| Rule | Value |
+|---|---|
+| Code | 6 digits, 3 minutes, single use, 5 tries, only its hash is kept |
+| New code for one number | after 60 seconds; at most 5 an hour and 10 a day |
+| One internet address | 20 codes and 60 tries an hour |
+| Whole site | 300 codes a day, which caps the bill |
+
+Phone sign-up does not wait for the mail account: sign-up counts as open when either
+email or a real SMS sender works, `REGISTRATION_OPEN` is 1 and the disk has room.
+
+These limits are defaults in `backend/config/settings.py`. Production passes only the
+four settings above, so changing a limit there means changing that file.
+
+A member who joined by email and types their number on the sign-in page gets a new,
+empty account; the page tells them to sign in with email first. Someone who already
+did it can delete the empty account from its account menu, with a code. That frees
+the number, and they can then add it to their email account.
+
+A code is sent whether or not the number has an account, and only a right code
+reveals which. The site-wide ceiling has a price: someone who burns through it
+stops phone sign-in for everybody until the next day; email still works.
+
+What a member without an email address can do:
+
+- **Lost password:** there is none. A new code is the way back in.
+- **Lost phone:** only the operator can help, by changing the number in Django admin
+  after checking who is asking. A member with an email signs in with it, and can
+  replace or remove the number from the account menu.
+- **Delete the account:** a fresh code to the number stands in for the password.
+- **Export:** the file carries the number and leaves the email blank.
+- **Sign out everywhere:** works as for everyone else.
+
+Turning the feature off again locks these members out until it is back on. In the
+database they hold a random `…@phone.invalid` address, which is never shown or mailed.
+
+To reuse it in another app copy `accounts/phone.py` and `accounts/sms.py`: the first
+needs only Django's cache and settings, the second one HTTP call.
+
 ## Example portfolio
 
 A visitor can look around a made-up portfolio without signing up. It is **off by
@@ -198,6 +262,9 @@ services.
 |---|---|---|---|
 | POST | `/api/auth/register/` · `/api/auth/login/` | – | create account / JWT pair |
 | POST | `/api/auth/password-reset/` · `/confirm/` | – | email a reset link / set the new password |
+| POST | `/api/auth/phone/code/` · `/phone/sign-in/` | – | send a code / spend it: signs in, or up (404 while it is off) |
+| POST/DELETE | `/api/auth/phone/link/code/` · `/phone/link/` | JWT | add or remove a number, with the password |
+| POST | `/api/auth/phone/delete-code/` | JWT | the code that deletes an account without a password |
 | POST | `/api/token/refresh/` | refresh | new access token |
 | POST | `/api/auth/demo/` | – | read-only token for the example portfolio (404 while it is off) |
 | GET | `/api/auth/me/` | JWT | current user |
@@ -212,6 +279,10 @@ services.
 | GET | `/api/accounts/<id>/performance/?basis=` | JWT | TWR / XIRR / cost basis |
 | GET | `/api/valuation/` | JWT | live net worth across accounts |
 | GET | `/api/snapshots/?days=` | JWT | net-worth history (for charts) |
+| GET/POST | `/api/alerts/` | JWT | list / set a price or filing alert |
+| PATCH/DELETE | `/api/alerts/<id>/` | JWT | pause or resume / delete an alert |
+| GET | `/api/alerts/options/` | JWT | assets and companies an alert can be set on |
+| GET/POST | `/api/alerts/messages/` · `/messages/read/` · `/unread/` | JWT | messages alerts left / mark read / count |
 | GET | `/api/insights/` | JWT | concentration / gold band / net-worth trend |
 | GET | `/api/analytics/` | JWT | risk diagnostics + correlation |
 | GET | `/api/optimization/my-optimal/` · `/frontier/` · `/best-overall/` | JWT | optimizer surfaces |
