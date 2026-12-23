@@ -790,6 +790,38 @@ def test_a_filing_codal_answers_with_an_error_waits_before_the_next_try(monkeypa
 
 
 @pytest.mark.django_db
+def test_a_sweep_queues_no_more_paced_filings_than_may_ask_codal(monkeypatch):
+    from marketdata import codal_storage, tasks
+
+    monkeypatch.setattr(codal_storage, "origin_unreachable", lambda **kw: False)
+    monkeypatch.setattr(codal_storage, "refetch_budget_left", lambda: 3)
+    monkeypatch.setattr(tasks, "_queue_slots", lambda *a: (10, 0))
+    sent = []
+    monkeypatch.setattr(tasks, "_dispatch_codal_ids", lambda ids, slots: sent.append(list(ids)) or len(ids))
+    for number in range(6):
+        report = CodalReport.objects.create(
+            announcement=_filing(f"paced-{number}"), status=CodalReport.Status.BLOCKED_NETWORK,
+        )
+        CodalArtifact.objects.create(
+            report=report, kind=CodalArtifact.Kind.HTML, source_url=SOURCE, s3_key="old",
+            fetch_status=CodalArtifact.FetchStatus.BLOCKED_NETWORK, error_code="notice_refetch_paced",
+        )
+    new = _filing("never-tried").pk
+    paced = set(CodalAnnouncement.objects.exclude(pk=new).values_list("pk", flat=True))
+
+    tasks.queue_codal_extractions()
+    first = sent.pop()
+    assert first[0] == new and len(first) == 4 and set(first[1:]) <= paced
+
+    # Two of them are still queued, so only one more request is free.
+    monkeypatch.setattr(tasks, "_queue_slots", lambda *a: (8, 2))
+    monkeypatch.setattr(tasks, "_pending_codal_ids", lambda: set(first[1:3]))
+    tasks.queue_codal_extractions()
+    second = sent.pop()
+    assert len(second) == 2 and not set(second) & set(first[1:3])
+
+
+@pytest.mark.django_db
 def test_the_cleanup_keeps_statement_readings_that_are_still_shown():
     from marketdata.models import CodalExtraction
     from marketdata.tasks import prune_superseded_codal_and_runs
