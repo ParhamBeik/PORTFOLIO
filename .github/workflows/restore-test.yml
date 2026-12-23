@@ -137,9 +137,10 @@ jobs:
           # As many daily child tables as the real tick table has (about 2,460).
           # Counting it needs a lock on each one and on each of its indexes.
           docker exec -i portfolio-saas-db-1 psql -qXU portfolio -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+          CREATE TEMP TABLE one_tick AS SELECT * FROM marketdata_stocktransactiontick WHERE date = '1404-05-01' AND "row" = 1;
           SELECT format($$INSERT INTO marketdata_stocktransactiontick
             SELECT (jsonb_populate_record(t, jsonb_build_object('id', 1000000 + %1$s, 'ts', t.ts - %1$s * interval '1 day', 'date', to_char(t.ts - %1$s * interval '1 day', 'YYYY-MM-DD')))).*
-            FROM marketdata_stocktransactiontick t WHERE date = '1404-05-01' AND "row" = 1$$, n)
+            FROM one_tick t$$, n)
           FROM generate_series(1, 2460) n \gexec
           SQL
           docker exec portfolio-saas-db-1 psql -AtXU portfolio -c "SELECT 'child tables of the tick table: ' || count(*) FROM show_chunks('marketdata_stocktransactiontick')"
